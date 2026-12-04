@@ -59,6 +59,13 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Helpers" "$APP/Contents/Frameworks
 cp "$ROOT/Resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
 cp "$BIN" "$APP/Contents/MacOS/Shelve"
 cp "$ROOT/Info.plist" "$APP/Contents/Info.plist"
+# Optional overrides, used by the release workflow.
+if [ -n "${VERSION:-}" ]; then
+    plutil -replace CFBundleShortVersionString -string "$VERSION" "$APP/Contents/Info.plist"
+fi
+if [ -n "${MIN_MACOS:-}" ]; then
+    plutil -replace LSMinimumSystemVersion -string "$MIN_MACOS" "$APP/Contents/Info.plist"
+fi
 cp "$TOOLS/acsmdownloader" "$TOOLS/adept_activate" "$APP/Contents/Helpers/"
 
 # Copy libzip and its Homebrew dependencies into the bundle, so that a

@@ -1,0 +1,70 @@
+name: Release
+
+# Push a tag such as v0.1.0 to build the app and publish a GitHub release.
+# "Run workflow" on the Actions page builds the app without a release.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    # An Apple silicon runner. The build works on this macOS version and later.
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: brew install openssl libzip pugixml
+
+      - name: Set version
+        run: |
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+          else
+            echo "VERSION=0.0.0-dev" >> "$GITHUB_ENV"
+          fi
+          # Homebrew builds its libraries for the macOS version of the runner.
+          echo "MIN_MACOS=$(sw_vers -productVersion | cut -d. -f1).0" >> "$GITHUB_ENV"
+
+      - name: Build
+        run: ./scripts/build.sh
+
+      - name: Check the build
+        run: |
+          build/Shelve.app/Contents/Helpers/acsmdownloader -V
+          codesign --verify --deep build/Shelve.app
+          if otool -L build/Shelve.app/Contents/Helpers/* build/Shelve.app/Contents/Frameworks/* | grep -q /opt/homebrew; then
+            echo "The app bundle still depends on Homebrew paths." >&2
+            exit 1
+          fi
+
+      - name: Make the zip
+        run: ditto -c -k --keepParent build/Shelve.app "build/Shelve-$VERSION-arm64.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Shelve-${{ env.VERSION }}-arm64
+          path: build/Shelve-*.zip
+
+      - name: Publish the release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > notes.md <<NOTES
+          ## Install
+
+          1. Download \`Shelve-$VERSION-arm64.zip\` and open it.
+          2. Move Shelve to the Applications folder and open it.
+          3. macOS blocks the app, because it is not notarized. Open System Settings, go to "Privacy & Security", and click "Open Anyway".
+
+          Needs an Apple silicon Mac with macOS ${MIN_MACOS%.0} or later.
+
+          Shelve does not remove DRM. The zip contains tools built from [libgourou](https://forge.soutade.fr/soutade/libgourou) (LGPL-3.0).
+          NOTES
+          gh release create "$GITHUB_REF_NAME" "build/Shelve-$VERSION-arm64.zip" \
+            --title "Shelve $VERSION" --notes-file notes.md --generate-notes --prerelease
