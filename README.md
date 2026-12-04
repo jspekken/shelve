@@ -1,0 +1,132 @@
+<p align="center">
+  <img src="docs/logo.png" width="128" height="128" alt="Shelve logo: four books on a shelf">
+</p>
+
+# Shelve
+
+A small macOS app that puts your Adobe DRM ebooks on your e-reader. Drop an `.acsm` file on the window and Shelve downloads the book and copies it to the connected device.
+
+It exists because the usual route, Adobe Digital Editions, crashes a lot, and the alternative, Calibre with plugins, is more than most people need for this one job.
+
+**Shelve does not remove DRM.** The books stay protected, exactly as they would be with Adobe Digital Editions. Your e-reader opens them because it is authorized with the same Adobe ID.
+
+<p align="center">
+  <img src="docs/screenshot.png" width="420" alt="The Shelve window. It shows an e-reader and a USB plug, with the text: Connect your e-reader to add books">
+</p>
+
+## How it works
+
+1. Connect your e-reader with USB.
+2. Drop one or more `.acsm` files on the window, or click "Choose files…".
+3. Shelve downloads each book with your Adobe ID and copies it to the e-reader.
+4. Click "Eject" and disconnect.
+
+An `.acsm` file is not a book. It is a small ticket from the shop or library that says where to download the book and under which license. Shelve hands that ticket to Adobe's content server, the same way Adobe Digital Editions does.
+
+## Supported devices
+
+| Device | Status |
+| --- | --- |
+| Kobo | Supported |
+
+Other e-readers that support Adobe DRM and mount as a USB disk can probably be added with one entry in `SupportedDevice.all` in `Sources/Shelve/AppModel.swift`. See [Adding a device](#adding-a-device). Kindle does not support Adobe DRM and cannot be supported.
+
+## Requirements
+
+- macOS 13 or later on Apple silicon. Intel Macs are untested, and the build script assumes Homebrew in `/opt/homebrew`.
+- An Adobe ID
+- An e-reader that is authorized with that same Adobe ID
+
+## Build
+
+There is no prebuilt download yet. You need the Xcode command line tools and [Homebrew](https://brew.sh).
+
+```sh
+brew install openssl libzip pugixml
+./scripts/build.sh
+open build/Shelve.app
+```
+
+The build script:
+
+- downloads [libgourou](https://forge.soutade.fr/soutade/libgourou) and uPDFParser at pinned commits into `vendor/`
+- builds two of its command-line tools, `acsmdownloader` and `adept_activate`
+- builds the SwiftUI app with SwiftPM
+- puts everything in `build/Shelve.app` with an ad-hoc code signature
+
+The app is not notarized. If you copy a build to another Mac, macOS Gatekeeper blocks it until you allow it in System Settings.
+
+## Registration
+
+Adobe needs to know the computer that downloads a book. Shelve offers two ways to do this on first start.
+
+**Use the Adobe Digital Editions registration.** If Adobe Digital Editions is already authorized on this Mac, Shelve can reuse that registration. It needs no password and does not use up one of the computer registrations of your Adobe ID. macOS asks for your login password once, because Shelve reads the device key that Adobe Digital Editions stores in the keychain.
+
+**Sign in with your Adobe ID.** Shelve registers this Mac as a new computer. This counts against the limit of registered computers on your Adobe ID.
+
+"Remove registration…" at the bottom of the window deletes only Shelve's own copy. It never touches the registration of Adobe Digital Editions. If you signed in with your Adobe ID, the registration still counts on Adobe's side after you remove it locally.
+
+## Privacy and security
+
+Shelve has no analytics and no server of its own. It talks only to Adobe's activation server and to the content server named in the `.acsm` file.
+
+What it stores, all under `~/Library/Application Support/Shelve`:
+
+| Path | Content |
+| --- | --- |
+| `adept/` | Your Adobe registration: `activation.xml`, `device.xml`, `devicesalt`. Readable only by your user account. Treat this folder like a password. |
+| `Pending/` | Downloaded books that wait for the e-reader |
+| `Sent/` | A copy of each book that was put on the e-reader |
+
+Your Adobe password is passed to `adept_activate` through stdin and is not stored.
+
+The code that handles credentials is in `Sources/Shelve/AppModel.swift`, in `signIn` and `useADERegistration`. Reviews of that code are welcome.
+
+## Limitations
+
+- Kobo only, for now.
+- The app is not sandboxed and not notarized.
+- Returning library loans early is not supported.
+- A book with the same file name that is already in the top folder of the e-reader is replaced.
+- The check that warns about a different Adobe ID on the e-reader reads `.adobe-digital-editions/activation.xml` on the device. It has had little testing.
+- Shelve depends on a reimplementation of Adobe's protocol. Adobe can change its servers at any time and break it.
+
+## Adding a device
+
+A device needs three facts:
+
+- `marker`: a folder at the top level of the USB volume that identifies the device
+- `activationPath`: where the device keeps its Adobe authorization file
+- that books copied to the top folder of the volume show up in the library
+
+Add an entry to `SupportedDevice.all`, test it with a real device, and open a pull request that says which model you tested.
+
+## Project layout
+
+```
+Sources/Shelve/ShelveApp.swift   Window, views, and the plug animation
+Sources/Shelve/AppModel.swift    Registration, download queue, device detection, copy
+Sources/Shelve/Tool.swift        Runs the bundled libgourou tools
+scripts/build.sh                 Builds the tools and the app bundle
+scripts/make-icon.sh             Draws the app icon and the README logo
+Resources/AppIcon.icns           The app icon
+Info.plist                       App bundle metadata
+```
+
+## Legal
+
+Shelve is an independent project. It is not affiliated with, endorsed by, or supported by Adobe or Rakuten Kobo. Adobe and Adobe Digital Editions are trademarks of Adobe Inc. Kobo is a trademark of Rakuten Kobo Inc.
+
+Shelve is meant for books that you bought or borrowed, on devices that you own. It does not remove or weaken DRM, and the build script deliberately leaves out libgourou's DRM removal tool. Requests to add DRM removal will be declined.
+
+The law on interoperability with DRM systems differs per country. You are responsible for checking that your use is allowed where you live.
+
+## Credits
+
+All the work of talking to Adobe's servers is done by [libgourou](https://forge.soutade.fr/soutade/libgourou) by Grégory Soutadé, licensed under the LGPL-3.0. Shelve is a thin front end around it.
+
+## License
+
+The Shelve source code is released under the [MIT License](LICENSE).
+
+A built `Shelve.app` contains tools compiled from libgourou and uPDFParser (LGPL-3.0), and copies of OpenSSL, pugixml, libzip, xz, and zstd under their own licenses. If you distribute a build, you must follow those licenses as well.

@@ -1,0 +1,412 @@
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+@main
+struct ShelveApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+    @StateObject private var model = AppModel.shared
+
+    var body: some Scene {
+        Window("Shelve", id: "main") {
+            ContentView()
+                .environmentObject(model)
+        }
+        .windowResizability(.contentSize)
+    }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    /// Finder calls this when the user opens an .acsm file with the app.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        Task { @MainActor in AppModel.shared.add(urls) }
+    }
+
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+}
+
+struct ContentView: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        VStack(spacing: 16) {
+            if !model.signedIn {
+                SignInForm()
+            } else if model.readerURL == nil {
+                // No e-reader: only the prompt. No status line, no drop zone, no book list.
+                ConnectPrompt()
+            } else {
+                ReaderBar()
+                DropZone()
+                BookList()
+            }
+            Spacer(minLength: 0)
+            Footer()
+        }
+        .padding(20)
+        .frame(width: 440)
+        .frame(minHeight: 420)
+    }
+}
+
+// MARK: E-reader status
+
+private struct ReaderBar: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Circle()
+                    .fill(Color.green)
+                    .frame(width: 9, height: 9)
+                Text("\(model.reader?.name ?? "E-reader") connected")
+                    .font(.headline)
+                Spacer()
+                if model.readerURL != nil {
+                    Button(model.copying ? "Copying…" : "Eject") { model.eject() }
+                        .disabled(model.copying)
+                }
+            }
+            if let error = model.ejectError {
+                Label(error, systemImage: "xmark.octagon.fill")
+                    .font(.callout)
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let warning = model.readerWarning {
+                Label(warning, systemImage: "exclamationmark.triangle.fill")
+                    .font(.callout)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
+// MARK: Footer
+
+private struct Footer: View {
+    @EnvironmentObject private var model: AppModel
+    @State private var showDevices = false
+    @State private var confirmRemove = false
+
+    var body: some View {
+        HStack {
+            Button("Supported devices") { showDevices = true }
+                .popover(isPresented: $showDevices, arrowEdge: .top) { SupportedDevicesList() }
+            Spacer()
+            if model.signedIn {
+                Button("Remove registration…") { confirmRemove = true }
+                    .confirmationDialog("Remove the registration from Shelve?", isPresented: $confirmRemove) {
+                        Button("Remove", role: .destructive) { model.clearRegistration() }
+                        Button("Cancel", role: .cancel) {}
+                    } message: {
+                        Text("Shelve forgets its copy of the Adobe registration. The registration of Adobe Digital Editions on this Mac stays.")
+                    }
+            }
+        }
+        .buttonStyle(.link)
+        .font(.callout)
+    }
+}
+
+private struct SupportedDevicesList: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Supported devices")
+                .font(.headline)
+            ForEach(SupportedDevice.all) { device in
+                HStack(spacing: 10) {
+                    Image(systemName: "book.closed")
+                        .foregroundStyle(.secondary)
+                        .frame(width: 18)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(device.name)
+                        Text(device.note)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            Divider()
+            Text("The e-reader must have an authorization for the same Adobe ID as this Mac.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(16)
+        .frame(width: 260, alignment: .leading)
+    }
+}
+
+// MARK: E-reader not connected
+
+private struct ConnectPrompt: View {
+    var body: some View {
+        VStack(spacing: 18) {
+            PlugAnimation()
+            Text("Connect your e-reader to add books")
+                .font(.title3)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+/// A USB plug that goes into an e-reader, in a loop.
+private struct PlugAnimation: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private let cycle = 3.6 // seconds
+
+    var body: some View {
+        if reduceMotion {
+            drawing(insert: 0, glow: 0)
+        } else {
+            TimelineView(.animation) { context in
+                let t = context.date.timeIntervalSinceReferenceDate
+                    .truncatingRemainder(dividingBy: cycle) / cycle
+                drawing(insert: Self.insert(at: t), glow: Self.glow(at: t))
+            }
+        }
+    }
+
+    // The loop: rest, plug in, hold while the page lights up, plug out.
+    private static func insert(at t: Double) -> Double {
+        switch t {
+        case ..<0.12: return 0
+        case ..<0.38: return smooth((t - 0.12) / 0.26)
+        case ..<0.80: return 1
+        default: return 1 - smooth((t - 0.80) / 0.20)
+        }
+    }
+
+    private static func glow(at t: Double) -> Double {
+        switch t {
+        case ..<0.38: return 0
+        case ..<0.46: return (t - 0.38) / 0.08
+        case ..<0.76: return 1
+        case ..<0.82: return 1 - (t - 0.76) / 0.06
+        default: return 0
+        }
+    }
+
+    private static func smooth(_ x: Double) -> Double {
+        let c = min(max(x, 0), 1)
+        return c * c * (3 - 2 * c)
+    }
+
+    private func drawing(insert: Double, glow: Double) -> some View {
+        let readerHeight: CGFloat = 112
+        let travel: CGFloat = 22
+        let tipHeight: CGFloat = 9
+        // At insert = 1 the tip is fully behind the lower edge of the reader.
+        let plugY = readerHeight - tipHeight + travel * (1 - insert)
+
+        return ZStack(alignment: .top) {
+            // Plug and cable. They are behind the reader, so the tip goes "into" it.
+            VStack(spacing: 0) {
+                RoundedRectangle(cornerRadius: 1.5)
+                    .frame(width: 12, height: tipHeight)
+                RoundedRectangle(cornerRadius: 4)
+                    .frame(width: 22, height: 17)
+                Rectangle()
+                    .frame(width: 4, height: 80)
+            }
+            .foregroundStyle(.secondary)
+            .offset(y: plugY)
+
+            // E-reader.
+            RoundedRectangle(cornerRadius: 11)
+                .fill(Color(nsColor: .windowBackgroundColor))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 11)
+                        .strokeBorder(.secondary, lineWidth: 3)
+                )
+                .overlay(alignment: .top) {
+                    // The page. The text lines light up when the plug is in.
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach([44, 50, 38, 48, 30], id: \.self) { width in
+                            Capsule()
+                                .fill(Color.secondary.opacity(0.35 * (1 - glow)))
+                                .overlay(Capsule().fill(Color.accentColor.opacity(glow)))
+                                .frame(width: CGFloat(width), height: 4)
+                        }
+                    }
+                    .frame(width: 62, height: 78, alignment: .topLeading)
+                    .padding(.top, 16)
+                }
+                .frame(width: 84, height: readerHeight)
+        }
+        .frame(width: 140, height: 176, alignment: .top)
+        .clipped()
+        .accessibilityHidden(true)
+    }
+}
+
+// MARK: Drop zone
+
+private struct DropZone: View {
+    @EnvironmentObject private var model: AppModel
+    @State private var targeted = false
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "arrow.down.doc")
+                .font(.system(size: 34))
+                .foregroundStyle(targeted ? Color.accentColor : .secondary)
+            Text("Drop .acsm files here")
+                .font(.title3)
+            Button("Choose files…") { choose() }
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: 150)
+        .background(
+            RoundedRectangle(cornerRadius: 12)
+                .strokeBorder(style: StrokeStyle(lineWidth: 2, dash: [7]))
+                .foregroundStyle(targeted ? Color.accentColor : Color.secondary.opacity(0.5))
+        )
+        .dropDestination(for: URL.self) { urls, _ in
+            model.add(urls)
+            return urls.contains { $0.pathExtension.lowercased() == "acsm" }
+        } isTargeted: { targeted = $0 }
+    }
+
+    private func choose() {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        panel.directoryURL = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+        if let type = UTType(filenameExtension: "acsm") {
+            panel.allowedContentTypes = [type]
+        }
+        if panel.runModal() == .OK {
+            model.add(panel.urls)
+        }
+    }
+}
+
+// MARK: Book list
+
+private struct BookList: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        if model.books.isEmpty {
+            Spacer(minLength: 0)
+        } else {
+            ScrollView {
+                VStack(spacing: 0) {
+                    ForEach(model.books) { book in
+                        BookRow(book: book)
+                        Divider()
+                    }
+                }
+            }
+            .frame(minHeight: 140, maxHeight: 320)
+        }
+    }
+}
+
+private struct BookRow: View {
+    let book: Book
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            icon.frame(width: 18)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(book.title).lineLimit(1).truncationMode(.middle)
+                Text(status)
+                    .font(.caption)
+                    .foregroundStyle(isFailure ? .red : .secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 7)
+    }
+
+    private var isFailure: Bool {
+        if case .failed = book.state { return true }
+        return false
+    }
+
+    @ViewBuilder private var icon: some View {
+        switch book.state {
+        case .queued:
+            Image(systemName: "clock").foregroundStyle(.secondary)
+        case .downloading:
+            ProgressView().controlSize(.small)
+        case .waitingForReader:
+            Image(systemName: "cable.connector").foregroundStyle(.orange)
+        case .onReader:
+            Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+        case .failed:
+            Image(systemName: "xmark.circle.fill").foregroundStyle(.red)
+        }
+    }
+
+    private var status: String {
+        switch book.state {
+        case .queued: return "In the queue"
+        case .downloading: return "Downloading…"
+        case .waitingForReader: return "Downloaded. Connect the e-reader."
+        case .onReader: return "On the e-reader"
+        case .failed(let message): return message
+        }
+    }
+}
+
+// MARK: Sign in
+
+private struct SignInForm: View {
+    @EnvironmentObject private var model: AppModel
+    @State private var email = ""
+    @State private var password = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if model.canUseADERegistration {
+                Text("Use the registration of this Mac")
+                    .font(.title3)
+                Text("Adobe Digital Editions registered this Mac already. The app can use that registration. macOS asks for your login password one time.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button("Use the Adobe Digital Editions registration") { model.useADERegistration() }
+                    .disabled(model.signingIn)
+                Divider().padding(.vertical, 6)
+            }
+            Text(model.canUseADERegistration ? "Or sign in with your Adobe ID" : "Sign in with your Adobe ID")
+                .font(.title3)
+            Text("Use the same Adobe ID as on your e-reader. The app registers this Mac one time. It does not keep the password.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            TextField("Adobe ID (email)", text: $email)
+                .textContentType(.username)
+            SecureField("Password", text: $password)
+                .textContentType(.password)
+                .onSubmit(submit)
+            if let error = model.signInError {
+                Text(error).font(.callout).foregroundStyle(.red)
+            }
+            HStack {
+                Button("Sign in", action: submit)
+                    .disabled(email.isEmpty || password.isEmpty || model.signingIn)
+                if model.signingIn {
+                    ProgressView().controlSize(.small)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .textFieldStyle(.roundedBorder)
+    }
+
+    private func submit() {
+        guard !email.isEmpty, !password.isEmpty else { return }
+        model.signIn(email: email, password: password)
+        password = ""
+    }
+}

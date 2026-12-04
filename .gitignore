@@ -1,0 +1,24 @@
+# Build output
+.build/
+build/
+
+# Dependencies that scripts/build.sh downloads
+vendor/
+
+# Xcode and SwiftPM
+.swiftpm/
+*.xcodeproj
+xcuserdata/
+DerivedData/
+
+# macOS
+.DS_Store
+
+# Never commit ebooks, Adobe request files, or Adobe registration files
+*.acsm
+*.epub
+*.pdf
+activation.xml
+activation.dat
+device.xml
+devicesalt

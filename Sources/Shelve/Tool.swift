@@ -1,0 +1,63 @@
+import Foundation
+
+/// Runs the bundled libgourou command-line tools.
+enum Tool {
+    static func url(_ name: String) -> URL {
+        Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/\(name)")
+    }
+
+    /// Returns the exit status and the combined stdout and stderr text.
+    static func run(_ name: String, _ arguments: [String], stdin: String? = nil) async -> (status: Int32, output: String) {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let process = Process()
+                process.executableURL = url(name)
+                process.arguments = arguments
+
+                let output = Pipe()
+                let input = Pipe()
+                process.standardOutput = output
+                process.standardError = output
+                process.standardInput = input
+
+                do {
+                    try process.run()
+                } catch {
+                    continuation.resume(returning: (-1, error.localizedDescription))
+                    return
+                }
+
+                if let stdin, let data = stdin.data(using: .utf8) {
+                    input.fileHandleForWriting.write(data)
+                }
+                try? input.fileHandleForWriting.close()
+
+                let data = output.fileHandleForReading.readDataToEndOfFile()
+                process.waitUntilExit()
+                continuation.resume(returning: (process.terminationStatus, String(decoding: data, as: UTF8.self)))
+            }
+        }
+    }
+
+    /// Changes the raw tool output into one short sentence for the user.
+    static func friendlyError(_ output: String) -> String {
+        let known: [(String, String)] = [
+            ("E_LIC_ALREADY_FULFILLED_BY_ANOTHER_USER", "Another Adobe ID already downloaded this book."),
+            ("E_ADEPT_REQUEST_EXPIRED", "The download link expired. Download the .acsm file again from the shop."),
+            ("E_LIC_ALREADY_RETURNED", "This loan was already returned."),
+            ("E_AUTH_FAILED", "The Adobe ID or the password is not correct."),
+            ("E_AUTH_BAD_DEVICE_KEY_OR_PKCS12", "The Adobe ID or the password is not correct."),
+            ("E_TOO_MANY_ACTIVATIONS", "This Adobe ID has too many registered computers."),
+            ("E_ACT_TOO_MANY_ACTIVATIONS", "This Adobe ID has too many registered computers."),
+            ("Could not resolve host", "No internet connection."),
+        ]
+        for (code, text) in known where output.contains(code) {
+            return text
+        }
+        let lines = output
+            .split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        return lines.last ?? "Unknown error."
+    }
+}
