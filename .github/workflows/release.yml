@@ -23,7 +23,7 @@ jobs:
     # An Apple silicon runner. The build works on this macOS version and later.
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install dependencies
         run: brew install openssl libzip pugixml
