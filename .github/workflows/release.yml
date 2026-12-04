@@ -1,11 +1,19 @@
 name: Release
 
-# Push a tag such as v0.1.0 to build the app and publish a GitHub release.
-# "Run workflow" on the Actions page builds the app without a release.
+# To publish a release: open the Actions page, select "Release", click
+# "Run workflow", and type a version such as 0.1.0. The workflow builds the
+# app, creates the tag v0.1.0, and publishes the GitHub release.
+# With an empty version, the workflow only builds the app (a test run).
+# A pushed tag such as v0.1.0 also publishes a release.
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to release, for example 0.1.0. Empty = build only."
+        required: false
+        type: string
 
 permissions:
   contents: write
@@ -21,12 +29,25 @@ jobs:
         run: brew install openssl libzip pugixml
 
       - name: Set version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
           if [ "$GITHUB_REF_TYPE" = "tag" ]; then
-            echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+            VERSION="${GITHUB_REF_NAME#v}"
+            RELEASE=true
+          elif [ -n "$INPUT_VERSION" ]; then
+            VERSION="${INPUT_VERSION#v}"
+            RELEASE=true
           else
-            echo "VERSION=0.0.0-dev" >> "$GITHUB_ENV"
+            VERSION="0.0.0-dev"
+            RELEASE=false
           fi
+          if [ "$RELEASE" = true ] && ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Not a version number: $VERSION. Use three numbers, for example 0.1.0." >&2
+            exit 1
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "RELEASE=$RELEASE" >> "$GITHUB_ENV"
           # Homebrew builds its libraries for the macOS version of the runner.
           echo "MIN_MACOS=$(sw_vers -productVersion | cut -d. -f1).0" >> "$GITHUB_ENV"
 
@@ -51,7 +72,7 @@ jobs:
           path: build/Shelve-*.zip
 
       - name: Publish the release
-        if: github.ref_type == 'tag'
+        if: env.RELEASE == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -66,5 +87,7 @@ jobs:
 
           Shelve does not remove DRM. The zip contains tools built from [libgourou](https://forge.soutade.fr/soutade/libgourou) (LGPL-3.0).
           NOTES
-          gh release create "$GITHUB_REF_NAME" "build/Shelve-$VERSION-arm64.zip" \
+          # If the tag does not exist, this command creates it on the built commit.
+          gh release create "v$VERSION" "build/Shelve-$VERSION-arm64.zip" \
+            --target "$GITHUB_SHA" \
             --title "Shelve $VERSION" --notes-file notes.md --generate-notes --prerelease
