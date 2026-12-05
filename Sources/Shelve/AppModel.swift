@@ -22,15 +22,40 @@ struct Book: Identifiable {
 struct SupportedDevice: Identifiable {
     let name: String
     let note: String
-    /// A folder at the top level of the volume. It identifies the device.
+    /// False if nobody tested the app with a real device of this family.
+    let tested: Bool
+    /// A file or folder on the volume that identifies the device.
     let marker: String
-    /// The Adobe authorization file on the device.
-    let activationPath: String
+    /// The folders where the device looks for books. The app uses the first
+    /// one that exists. If none exists, it uses the top folder of the volume.
+    let bookFolders: [String]
+    /// The Adobe authorization file on the device. Nil if the device does not
+    /// show it on the volume. The app then skips the Adobe ID check.
+    let activationPath: String?
     var id: String { name }
 
+    /// The order matters: the first entry whose marker exists is used.
+    /// Sources for each entry are in the README, section "Supported devices".
     static let all: [SupportedDevice] = [
-        SupportedDevice(name: "Kobo", note: "Connect with the USB cable",
-                        marker: ".kobo", activationPath: ".adobe-digital-editions/activation.xml"),
+        SupportedDevice(name: "Kobo", note: "All models that show as a USB disk",
+                        tested: true, marker: ".kobo", bookFolders: [],
+                        activationPath: ".adobe-digital-editions/activation.xml"),
+        // These models run Kobo software and have the .kobo folder, so the
+        // Kobo entry finds them. This entry is only for the list in the app.
+        SupportedDevice(name: "Tolino Shine 5, Shine Color, Vision Color", note: "Shows as Kobo",
+                        tested: false, marker: ".kobo", bookFolders: [],
+                        activationPath: ".adobe-digital-editions/activation.xml"),
+        SupportedDevice(name: "Tolino Shine 1 to 3, Vision 1 to 5, Epos 1 and 2", note: "No Adobe ID check",
+                        tested: false, marker: ".tolino", bookFolders: ["Books"],
+                        activationPath: nil),
+        SupportedDevice(name: "Sony Reader PRS-T1, T2, T3", note: "No Adobe ID check",
+                        tested: false, marker: "Sony_Reader", bookFolders: ["Sony_Reader/media/books"],
+                        activationPath: nil),
+        // PocketBook shows its Adobe folder on the volume. Other e-readers
+        // that do the same also match this entry, so it must be the last one.
+        SupportedDevice(name: "PocketBook", note: "Tap \"PC-Link\" on the e-reader",
+                        tested: false, marker: ".adobe-digital-editions/device.xml", bookFolders: ["Books"],
+                        activationPath: ".adobe-digital-editions/activation.xml"),
     ]
 }
 
@@ -323,7 +348,11 @@ final class AppModel: ObservableObject {
     }
 
     private func copyToReader() {
-        guard let readerURL, !copying else { return }
+        guard let readerURL, let reader, !copying else { return }
+        // The folder on the e-reader that gets the books.
+        let folder = reader.bookFolders
+            .map { readerURL.appendingPathComponent($0, isDirectory: true) }
+            .first { fileManager.fileExists(atPath: $0.path) } ?? readerURL
         let waiting = books.filter { $0.state == .waitingForReader && $0.file != nil }
         guard !waiting.isEmpty else { return }
         copying = true
@@ -334,7 +363,7 @@ final class AppModel: ObservableObject {
                 guard let file = book.file else { continue }
                 let error: String? = await Task.detached {
                     let fm = FileManager.default
-                    let onReader = readerURL.appendingPathComponent(file.lastPathComponent)
+                    let onReader = folder.appendingPathComponent(file.lastPathComponent)
                     do {
                         if fm.fileExists(atPath: onReader.path) { try fm.removeItem(at: onReader) }
                         try fm.copyItem(at: file, to: onReader)
@@ -363,7 +392,9 @@ final class AppModel: ObservableObject {
         else { return }
         let myUser = String(mine[range][uuid])
 
-        let readerFile = readerURL.appendingPathComponent(reader.activationPath)
+        // Some e-readers do not show the authorization file. No check is possible then.
+        guard let activationPath = reader.activationPath else { return }
+        let readerFile = readerURL.appendingPathComponent(activationPath)
         guard let theirs = try? String(contentsOf: readerFile, encoding: .utf8) else {
             readerWarning = "This e-reader has no Adobe authorization. Authorize it one time with Adobe Digital Editions."
             return

@@ -68,6 +68,12 @@ private struct ReaderBar: View {
                         .disabled(model.copying)
                 }
             }
+            if let reader = model.reader, !reader.tested {
+                Text("Support for this e-reader is not tested. Check on the e-reader that the book opens.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if let error = model.ejectError {
                 Label(error, systemImage: "xmark.octagon.fill")
                     .font(.callout)
@@ -117,26 +123,27 @@ private struct SupportedDevicesList: View {
             Text("Supported devices")
                 .font(.headline)
             ForEach(SupportedDevice.all) { device in
-                HStack(spacing: 10) {
-                    Image(systemName: "book.closed")
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Image(systemName: device.tested ? "checkmark.circle" : "questionmark.circle")
                         .foregroundStyle(.secondary)
                         .frame(width: 18)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(device.name)
-                        Text(device.note)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(device.tested ? device.note : "Untested. \(device.note)")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
                 }
             }
             Divider()
-            Text("The e-reader must have an authorization for the same Adobe ID as this Mac.")
+            Text("The e-reader must show as a USB disk on the Mac, and it must have an authorization for the same Adobe ID as this Mac. Kindle and e-readers that connect with MTP do not work.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .padding(16)
-        .frame(width: 260, alignment: .leading)
+        .frame(width: 300, alignment: .leading)
     }
 }
 

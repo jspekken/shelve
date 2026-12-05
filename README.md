@@ -25,11 +25,22 @@ An `.acsm` file is not a book. It is a small ticket from the shop or library tha
 
 ## Supported devices
 
-| Device | Status |
-| --- | --- |
-| Kobo | Supported |
+| Device | Status | Book folder | Adobe ID check |
+| --- | --- | --- | --- |
+| Kobo | Supported | Top folder | Yes |
+| Tolino Shine 5, Shine Color, Vision Color | Untested. These run Kobo software, so Shelve shows them as Kobo. | Top folder | Yes |
+| Tolino Shine 1 to 3, Vision 1 to 5, Epos 1 and 2 | Untested | `Books` | No |
+| Sony Reader PRS-T1, T2, T3 | Untested | `Sony_Reader/media/books` | No |
+| PocketBook | Untested. Tap "PC-Link" on the e-reader after you connect it. | `Books` if it exists, else the top folder | Yes |
 
-Other e-readers that support Adobe DRM and mount as a USB disk can probably be added with one entry in `SupportedDevice.all` in `Sources/Shelve/AppModel.swift`. See [Adding a device](#adding-a-device). Kindle does not support Adobe DRM and cannot be supported.
+"Untested" means that the entry comes from documentation and from the device drivers of [Calibre](https://github.com/kovidgoyal/calibre/tree/master/src/calibre/devices), and that nobody ran Shelve with a real device yet. If you have one of these e-readers, please open an issue and say if it worked.
+
+The Adobe ID check compares the Adobe ID of your Mac with the one on the e-reader and warns you if they differ. It needs the file `.adobe-digital-editions/activation.xml` on the device. Sony readers do not show that file ([source](https://github.com/Leseratte10/acsm-calibre-plugin#authorizing-ereaders)), and for the older Tolino models the location is unknown.
+
+These cannot work:
+
+- Kindle, because it does not support Adobe DRM.
+- Tolino Vision 6, Shine 4 and Epos 3, because they connect with MTP and macOS does not show them as a disk ([source](https://mytolino.com/faq/my-tolino-vision-6-is-no-longer-recognized-by-adobe-digital-editions-what-can-i-do/)).
 
 ## Requirements
 
@@ -84,7 +95,7 @@ The code that handles credentials is in `Sources/Shelve/AppModel.swift`, in `sig
 
 ## Limitations
 
-- Kobo only, for now.
+- Only Kobo is tested. The other devices in the list come from documentation.
 - The app is not sandboxed and not notarized.
 - Returning library loans early is not supported.
 - A book with the same file name that is already in the top folder of the e-reader is replaced.
@@ -93,13 +104,14 @@ The code that handles credentials is in `Sources/Shelve/AppModel.swift`, in `sig
 
 ## Adding a device
 
-A device needs three facts:
+A device is one entry in `SupportedDevice.all` in `Sources/Shelve/AppModel.swift`:
 
-- `marker`: a folder at the top level of the USB volume that identifies the device
-- `activationPath`: where the device keeps its Adobe authorization file
-- that books copied to the top folder of the volume show up in the library
+- `marker`: a file or folder on the USB volume that identifies the device
+- `bookFolders`: the folders where the device looks for books, in order of preference
+- `activationPath`: where the device keeps its Adobe authorization file, or `nil` if it does not show one
+- `tested`: `true` only after someone ran Shelve with a real device
 
-Add an entry to `SupportedDevice.all`, test it with a real device, and open a pull request that says which model you tested.
+Test the entry with a real device and open a pull request that says which model you tested. A report for one of the untested devices is just as welcome.
 
 ## Project layout
 
