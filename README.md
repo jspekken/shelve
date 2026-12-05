@@ -4,7 +4,7 @@
 
 # Shelve
 
-A small macOS app that puts your Adobe DRM ebooks on your e-reader. Drop an `.acsm` file on the window and Shelve downloads the book and copies it to the connected device.
+A small macOS app that puts your Adobe DRM ebooks on your e-reader. Drop an `.acsm` file on the window and Shelve downloads the book and copies it to the connected device. Plain `.epub` and `.pdf` files work too.
 
 It exists because the usual route, Adobe Digital Editions, crashes a lot, and the alternative, Calibre with plugins, is more than most people need for this one job.
 
@@ -17,11 +17,20 @@ It exists because the usual route, Adobe Digital Editions, crashes a lot, and th
 ## How it works
 
 1. Connect your e-reader with USB.
-2. Drop one or more `.acsm` files on the window, or click "Choose files…".
-3. Shelve downloads each book with your Adobe ID and copies it to the e-reader.
+2. Drop one or more `.acsm`, `.epub` or `.pdf` files on the window, or click "Choose files…".
+3. Shelve downloads each `.acsm` book with your Adobe ID and copies all books to the e-reader.
 4. Click "Eject" and disconnect.
 
 An `.acsm` file is not a book. It is a small ticket from the shop or library that says where to download the book and under which license. Shelve hands that ticket to Adobe's content server, the same way Adobe Digital Editions does.
+
+## More than drag and drop
+
+All of this is optional and lives behind the links at the bottom of the window.
+
+- **Straight from the browser.** In "Settings" you can make Shelve the app that opens `.acsm` files, and you can let it pick up new `.acsm` files from your Downloads folder. A file that arrives while no e-reader is connected waits until you connect one. Files that were already in Downloads are left alone.
+- **Clean up.** Shelve can move an `.acsm` file to the Trash after its download.
+- **Library loans.** When you have borrowed books, a "Loans" link shows when each loan ends and lets you return a book early. Shelve only knows the loans that it downloaded itself.
+- **Authorize a new e-reader.** If the connected e-reader has no Adobe authorization and shows its `.adobe-digital-editions` folder, Shelve offers to authorize it for your Adobe ID. It never replaces an authorization that is already on the device. This is experimental: it is built after the same function in the [ACSM plugin for Calibre](https://github.com/Leseratte10/acsm-calibre-plugin), and it has not been tested against a real device yet.
 
 ## Supported devices
 
@@ -61,7 +70,8 @@ open build/Shelve.app
 The build script:
 
 - downloads [libgourou](https://forge.soutade.fr/soutade/libgourou) and uPDFParser at pinned commits into `vendor/`
-- builds two of its command-line tools, `acsmdownloader` and `adept_activate`
+- builds three of its command-line tools: `acsmdownloader`, `adept_activate` and `adept_loan_mgt`
+- builds `tools/authorize_reader.cpp`, the tool of this project that authorizes an e-reader
 - builds the SwiftUI app with SwiftPM
 - puts everything in `build/Shelve.app` with an ad-hoc code signature
 
@@ -91,13 +101,13 @@ What it stores, all under `~/Library/Application Support/Shelve`:
 
 Your Adobe password is passed to `adept_activate` through stdin and is not stored.
 
-The code that handles credentials is in `Sources/Shelve/AppModel.swift`, in `signIn` and `useADERegistration`. Reviews of that code are welcome.
+The code that handles credentials is in `Sources/Shelve/AppModel.swift`, in `signIn`, `useADERegistration` and `authorizeReader`, and in `tools/authorize_reader.cpp`. When Shelve authorizes an e-reader, it writes your Adobe credentials to that device, because the device needs them to open your books. Reviews of that code are welcome.
 
 ## Limitations
 
 - Only Kobo is tested. The other devices in the list come from documentation.
 - The app is not sandboxed and not notarized.
-- Returning library loans early is not supported.
+- Authorizing an e-reader is experimental and uses one of the e-reader registrations of your Adobe ID.
 - A book with the same file name that is already in the top folder of the e-reader is replaced.
 - The check that warns about a different Adobe ID on the e-reader reads `.adobe-digital-editions/activation.xml` on the device. It has had little testing.
 - Shelve depends on a reimplementation of Adobe's protocol. Adobe can change its servers at any time and break it.
@@ -119,6 +129,7 @@ Test the entry with a real device and open a pull request that says which model 
 Sources/Shelve/ShelveApp.swift   Window, views, and the plug animation
 Sources/Shelve/AppModel.swift    Registration, download queue, device detection, copy
 Sources/Shelve/Tool.swift        Runs the bundled libgourou tools
+tools/authorize_reader.cpp       Authorizes an e-reader for your Adobe ID
 scripts/build.sh                 Builds the tools and the app bundle
 scripts/make-icon.sh             Draws the app icon and the README logo
 Resources/AppIcon.icns           The app icon

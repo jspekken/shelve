@@ -35,18 +35,26 @@ if [ ! -d "$GOUROU/lib/updfparser" ]; then
 fi
 
 mkdir -p "$TOOLS"
-# Only the download tool and the activation tool. The DRM removal tool is not built.
-for tool in acsmdownloader adept_activate; do
+build_tool() {
+    # $1 = output name, $2 = source file with main()
     clang++ -O2 -std=c++17 -w \
-        -I"$GOUROU/include" -I"$GOUROU/lib/updfparser/include" \
+        -I"$GOUROU/include" -I"$GOUROU/lib/updfparser/include" -I"$GOUROU/utils" \
         -I"$OPENSSL/include" -I"$PUGIXML/include" -I"$LIBZIP/include" \
         "$GOUROU"/src/*.cpp "$GOUROU"/lib/updfparser/src/*.cpp \
         "$GOUROU/utils/drmprocessorclientimpl.cpp" "$GOUROU/utils/utils_common.cpp" \
-        "$GOUROU/utils/$tool.cpp" \
+        "$2" \
         "$OPENSSL/lib/libcrypto.a" "$PUGIXML/lib/libpugixml.a" \
         -L"$LIBZIP/lib" -lzip -lz -lcurl \
-        -o "$TOOLS/$tool"
+        -o "$TOOLS/$1"
+}
+# Three libgourou tools: download, activation, and loans.
+# The DRM removal tool of libgourou is not built.
+HELPERS="acsmdownloader adept_activate adept_loan_mgt authorize_reader"
+for tool in acsmdownloader adept_activate adept_loan_mgt; do
+    build_tool "$tool" "$GOUROU/utils/$tool.cpp"
 done
+# The tool of this project that authorizes an e-reader.
+build_tool authorize_reader "$ROOT/tools/authorize_reader.cpp"
 
 # --- 2. Swift app -------------------------------------------------------------
 cd "$ROOT"
@@ -66,7 +74,7 @@ fi
 if [ -n "${MIN_MACOS:-}" ]; then
     plutil -replace LSMinimumSystemVersion -string "$MIN_MACOS" "$APP/Contents/Info.plist"
 fi
-cp "$TOOLS/acsmdownloader" "$TOOLS/adept_activate" "$APP/Contents/Helpers/"
+for tool in $HELPERS; do cp "$TOOLS/$tool" "$APP/Contents/Helpers/"; done
 
 # Copy libzip and its Homebrew dependencies into the bundle, so that a
 # Homebrew upgrade does not break the app.
@@ -87,7 +95,7 @@ copy_deps() {
         install_name_tool -change "$dep" "@executable_path/../Frameworks/$name" "$file" 2>/dev/null
     done
 }
-for tool in acsmdownloader adept_activate; do
+for tool in $HELPERS; do
     copy_deps "$APP/Contents/Helpers/$tool"
 done
 

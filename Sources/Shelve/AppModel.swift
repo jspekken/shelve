@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import Security
+import UniformTypeIdentifiers
 
 struct Book: Identifiable {
     enum State: Equatable {
@@ -16,6 +17,13 @@ struct Book: Identifiable {
     var state: State
     /// The downloaded ebook file. It is nil until the download completes.
     var file: URL?
+}
+
+/// A borrowed book that the user can return before its end date.
+struct Loan: Identifiable {
+    let id: String
+    let title: String
+    let returnBy: Date?
 }
 
 /// An e-reader family that the app can find and fill.
@@ -75,9 +83,40 @@ final class AppModel: ObservableObject {
     /// True while the app copies books to the e-reader.
     @Published private(set) var copying = false
 
+    /// Files that the user opened while no e-reader was connected.
+    /// The app handles them when an e-reader connects.
+    @Published private(set) var waitingFiles: [URL] = []
+
+    @Published private(set) var loans: [Loan] = []
+    @Published private(set) var returningLoan: String?
+    @Published var loanError: String?
+
+    /// True if the connected e-reader has no Adobe authorization and the app can add one.
+    @Published private(set) var canAuthorizeReader = false
+    @Published private(set) var authorizingReader = false
+
+    // Settings
+    @Published var watchDownloads = false {
+        didSet {
+            UserDefaults.standard.set(watchDownloads, forKey: "watchDownloads")
+            if watchDownloads { startWatching() } else { stopWatching() }
+        }
+    }
+    @Published var trashACSM = false {
+        didSet { UserDefaults.standard.set(trashACSM, forKey: "trashACSM") }
+    }
+    @Published private(set) var isDefaultACSMApp = false
+
+    /// The file types that the app accepts.
+    static let bookExtensions = ["acsm", "epub", "pdf"]
+    static let acsmType = UTType("local.shelve.acsm") ?? UTType(filenameExtension: "acsm")
+
     private let fileManager = FileManager.default
     private var queue: [(id: UUID, acsm: URL)] = []
     private var downloading = false
+    private var watchSource: DispatchSourceFileSystemObject?
+    private var watchStart = Date()
+    private var seenDownloads = Set<String>()
 
     // MARK: Folders
 
@@ -111,6 +150,12 @@ final class AppModel: ObservableObject {
             }
         }
         refreshReader()
+        reloadLoans()
+        refreshDefaultApp()
+        trashACSM = UserDefaults.standard.bool(forKey: "trashACSM")
+        watchDownloads = UserDefaults.standard.bool(forKey: "watchDownloads")
+        // A property observer does not run in init.
+        if watchDownloads { startWatching() }
     }
 
     // MARK: Adobe ID
@@ -257,19 +302,49 @@ final class AppModel: ObservableObject {
         signedIn = false
         signInError = nil
         readerWarning = nil
+        canAuthorizeReader = false
+        loans = []
     }
 
     // MARK: Download
 
     func add(_ urls: [URL]) {
-        // The app accepts new books only while the e-reader is connected.
-        guard readerURL != nil else { return }
-        for url in urls where url.pathExtension.lowercased() == "acsm" {
-            let book = Book(title: Self.title(ofACSM: url), state: .queued)
-            books.insert(book, at: 0)
-            queue.append((book.id, url))
+        let files = urls.filter { Self.bookExtensions.contains($0.pathExtension.lowercased()) }
+        guard !files.isEmpty else { return }
+
+        // No e-reader: keep the files and handle them when one connects.
+        guard readerURL != nil else {
+            for file in files where !waitingFiles.contains(file) {
+                waitingFiles.append(file)
+            }
+            return
+        }
+
+        for url in files {
+            if url.pathExtension.lowercased() == "acsm" {
+                let book = Book(title: Self.title(ofACSM: url), state: .queued)
+                books.insert(book, at: 0)
+                queue.append((book.id, url))
+            } else {
+                addPlainBook(url)
+            }
         }
         pump()
+        copyToReader()
+    }
+
+    /// A book file without a download step (an .epub or .pdf file).
+    /// The app copies it, so the file of the user stays where it is.
+    private func addPlainBook(_ url: URL) {
+        let title = url.deletingPathExtension().lastPathComponent
+        let target = pendingDir.appendingPathComponent(url.lastPathComponent)
+        do {
+            if fileManager.fileExists(atPath: target.path) { try fileManager.removeItem(at: target) }
+            try fileManager.copyItem(at: url, to: target)
+            books.insert(Book(title: title, state: .waitingForReader, file: target), at: 0)
+        } catch {
+            books.insert(Book(title: title, state: .failed(error.localizedDescription)), at: 0)
+        }
     }
 
     private func pump() {
@@ -312,7 +387,104 @@ final class AppModel: ObservableObject {
             books[index].title = target.deletingPathExtension().lastPathComponent
             books[index].state = .waitingForReader
         }
+        if trashACSM {
+            try? fileManager.trashItem(at: acsm, resultingItemURL: nil)
+        }
+        reloadLoans()
         copyToReader()
+    }
+
+    // MARK: Downloads folder
+
+    private func startWatching() {
+        stopWatching()
+        guard let dir = fileManager.urls(for: .downloadsDirectory, in: .userDomainMask).first else { return }
+        let descriptor = open(dir.path, O_EVTONLY)
+        guard descriptor >= 0 else { return }
+        // Only files that arrive after this moment count. Old files stay untouched.
+        watchStart = Date().addingTimeInterval(-2)
+        let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: descriptor, eventMask: .write, queue: .main)
+        source.setEventHandler { [weak self] in
+            Task { @MainActor in self?.scanDownloads(dir) }
+        }
+        source.setCancelHandler { close(descriptor) }
+        source.resume()
+        watchSource = source
+    }
+
+    private func stopWatching() {
+        watchSource?.cancel()
+        watchSource = nil
+    }
+
+    private func scanDownloads(_ dir: URL) {
+        let keys: Set<URLResourceKey> = [.addedToDirectoryDateKey, .creationDateKey]
+        let files = (try? fileManager.contentsOfDirectory(at: dir, includingPropertiesForKeys: Array(keys))) ?? []
+        let new = files.filter { url in
+            guard url.pathExtension.lowercased() == "acsm", !seenDownloads.contains(url.path) else { return false }
+            let values = try? url.resourceValues(forKeys: keys)
+            guard let date = values?.addedToDirectoryDate ?? values?.creationDate else { return false }
+            return date >= watchStart
+        }
+        guard !new.isEmpty else { return }
+        new.forEach { seenDownloads.insert($0.path) }
+        add(new)
+    }
+
+    // MARK: Default app for .acsm files
+
+    func refreshDefaultApp() {
+        guard let type = Self.acsmType else { return }
+        let current = NSWorkspace.shared.urlForApplication(toOpen: type)
+        isDefaultACSMApp = current?.standardizedFileURL == Bundle.main.bundleURL.standardizedFileURL
+    }
+
+    func makeDefaultACSMApp() {
+        guard let type = Self.acsmType else { return }
+        NSWorkspace.shared.setDefaultApplication(at: Bundle.main.bundleURL, toOpen: type) { _ in
+            Task { @MainActor in AppModel.shared.refreshDefaultApp() }
+        }
+    }
+
+    // MARK: Loans
+
+    /// libgourou keeps one small file for each borrowed book in adept/loans.
+    func reloadLoans() {
+        let dir = adeptDir.appendingPathComponent("loans", isDirectory: true)
+        let files = (try? fileManager.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
+        let formatter = ISO8601DateFormatter()
+        func value(_ tag: String, in text: String) -> String? {
+            guard let range = text.range(of: "<\(tag)>[^<]+</\(tag)>", options: .regularExpression) else { return nil }
+            return text[range]
+                .replacingOccurrences(of: "<\(tag)>", with: "")
+                .replacingOccurrences(of: "</\(tag)>", with: "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        loans = files
+            .filter { $0.pathExtension == "xml" }
+            .compactMap { file -> Loan? in
+                guard let text = try? String(contentsOf: file, encoding: .utf8),
+                      let id = value("id", in: text) else { return nil }
+                let returnBy = value("validity", in: text).flatMap { formatter.date(from: $0) }
+                // A loan that ended needs no return.
+                if let returnBy, returnBy < Date() { return nil }
+                return Loan(id: id, title: value("name", in: text) ?? "Unknown book", returnBy: returnBy)
+            }
+            .sorted { ($0.returnBy ?? .distantFuture) < ($1.returnBy ?? .distantFuture) }
+    }
+
+    func returnLoan(_ loan: Loan) {
+        guard returningLoan == nil else { return }
+        returningLoan = loan.id
+        loanError = nil
+        Task {
+            let result = await Tool.run("adept_loan_mgt", ["-D", adeptDir.path, "-r", loan.id])
+            if result.status != 0 || !result.output.contains("successfully returned") {
+                loanError = Tool.friendlyError(result.output)
+            }
+            returningLoan = nil
+            reloadLoans()
+        }
     }
 
     // MARK: E-reader
@@ -332,6 +504,11 @@ final class AppModel: ObservableObject {
         reader = found?.device
         if readerURL == nil { ejectError = nil }
         checkReaderAuthorization()
+        if readerURL != nil, !waitingFiles.isEmpty {
+            let files = waitingFiles
+            waitingFiles = []
+            add(files)
+        }
         copyToReader()
     }
 
@@ -385,6 +562,7 @@ final class AppModel: ObservableObject {
     /// Compares the Adobe user ID of this Mac with the Adobe user ID on the e-reader.
     private func checkReaderAuthorization() {
         readerWarning = nil
+        canAuthorizeReader = false
         guard let readerURL, let reader, signedIn else { return }
         guard let mine = try? String(contentsOf: adeptDir.appendingPathComponent("activation.xml"), encoding: .utf8),
               let range = mine.range(of: #"user>\s*(urn:uuid:[0-9a-fA-F-]+)"#, options: .regularExpression),
@@ -395,12 +573,35 @@ final class AppModel: ObservableObject {
         // Some e-readers do not show the authorization file. No check is possible then.
         guard let activationPath = reader.activationPath else { return }
         let readerFile = readerURL.appendingPathComponent(activationPath)
-        guard let theirs = try? String(contentsOf: readerFile, encoding: .utf8) else {
-            readerWarning = "This e-reader has no Adobe authorization. Authorize it one time with Adobe Digital Editions."
+        guard let theirs = try? String(contentsOf: readerFile, encoding: .utf8), !theirs.isEmpty else {
+            // The app can authorize an e-reader that shows its device file.
+            let deviceFile = readerFile.deletingLastPathComponent().appendingPathComponent("device.xml")
+            canAuthorizeReader = fileManager.fileExists(atPath: deviceFile.path)
+            readerWarning = canAuthorizeReader
+                ? "This e-reader has no Adobe authorization. Books with DRM will not open on it."
+                : "This e-reader has no Adobe authorization. Authorize it one time with Adobe Digital Editions."
             return
         }
         if !theirs.contains(myUser) {
             readerWarning = "This e-reader uses a different Adobe ID. The books will not open on it."
+        }
+    }
+
+    /// Authorizes the connected e-reader for the Adobe ID of this Mac.
+    /// SECURITY: this sends a signed request to Adobe and writes the Adobe
+    /// credentials of the user to the e-reader. See tools/authorize_reader.cpp.
+    func authorizeReader() {
+        guard canAuthorizeReader, !authorizingReader,
+              let readerURL, let activationPath = reader?.activationPath else { return }
+        let adobeDir = readerURL.appendingPathComponent(activationPath).deletingLastPathComponent()
+        authorizingReader = true
+        Task {
+            let result = await Tool.run("authorize_reader", ["-D", adeptDir.path, "-r", adobeDir.path])
+            authorizingReader = false
+            checkReaderAuthorization()
+            if result.status != 0 {
+                readerWarning = "The authorization failed. " + Tool.friendlyError(result.output)
+            }
         }
     }
 

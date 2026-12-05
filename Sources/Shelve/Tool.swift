@@ -50,6 +50,10 @@ enum Tool {
             ("E_TOO_MANY_ACTIVATIONS", "This Adobe ID has too many registered computers."),
             ("E_ACT_TOO_MANY_ACTIVATIONS", "This Adobe ID has too many registered computers."),
             ("Could not resolve host", "No internet connection."),
+            ("E_SHELVE_READER_ALREADY_AUTHORIZED", "This e-reader already has an Adobe authorization."),
+            ("E_SHELVE_READER_DEVICE_FILE", "The device file on the e-reader is not readable."),
+            ("E_SHELVE_READER_WRITE", "The app cannot write to the e-reader."),
+            ("E_SHELVE_UNEXPECTED_REPLY", "The Adobe server sent an unknown answer."),
         ]
         for (code, text) in known where output.contains(code) {
             return text

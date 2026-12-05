@@ -53,6 +53,7 @@ struct ContentView: View {
 
 private struct ReaderBar: View {
     @EnvironmentObject private var model: AppModel
+    @State private var confirmAuthorize = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -86,6 +87,17 @@ private struct ReaderBar: View {
                     .foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            if model.authorizingReader {
+                ProgressView().controlSize(.small)
+            } else if model.canAuthorizeReader {
+                Button("Authorize this e-reader…") { confirmAuthorize = true }
+                    .confirmationDialog("Authorize this e-reader for your Adobe ID?", isPresented: $confirmAuthorize) {
+                        Button("Authorize") { model.authorizeReader() }
+                        Button("Cancel", role: .cancel) {}
+                    } message: {
+                        Text("This uses one of the e-reader registrations of your Adobe ID. This function is new and had little testing.")
+                    }
+            }
         }
     }
 }
@@ -95,6 +107,8 @@ private struct ReaderBar: View {
 private struct Footer: View {
     @EnvironmentObject private var model: AppModel
     @State private var showDevices = false
+    @State private var showLoans = false
+    @State private var showSettings = false
     @State private var confirmRemove = false
 
     var body: some View {
@@ -102,18 +116,94 @@ private struct Footer: View {
             Button("Supported devices") { showDevices = true }
                 .popover(isPresented: $showDevices, arrowEdge: .top) { SupportedDevicesList() }
             Spacer()
-            if model.signedIn {
-                Button("Remove registration…") { confirmRemove = true }
-                    .confirmationDialog("Remove the registration from Shelve?", isPresented: $confirmRemove) {
-                        Button("Remove", role: .destructive) { model.clearRegistration() }
-                        Button("Cancel", role: .cancel) {}
-                    } message: {
-                        Text("Shelve forgets its copy of the Adobe registration. The registration of Adobe Digital Editions on this Mac stays.")
-                    }
+            if !model.loans.isEmpty {
+                Button("Loans (\(model.loans.count))") { showLoans = true }
+                    .popover(isPresented: $showLoans, arrowEdge: .top) { LoanList() }
+                Spacer()
             }
+            Button("Settings") { showSettings = true }
+                .popover(isPresented: $showSettings, arrowEdge: .top) {
+                    SettingsList {
+                        // A dialog does not show from a popover that closes, so wait one moment.
+                        showSettings = false
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { confirmRemove = true }
+                    }
+                }
         }
         .buttonStyle(.link)
         .font(.callout)
+        .confirmationDialog("Remove the registration from Shelve?", isPresented: $confirmRemove) {
+            Button("Remove", role: .destructive) { model.clearRegistration() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Shelve forgets its copy of the Adobe registration. The registration of Adobe Digital Editions on this Mac stays.")
+        }
+    }
+}
+
+private struct SettingsList: View {
+    @EnvironmentObject private var model: AppModel
+    let removeRegistration: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Settings")
+                .font(.headline)
+            Toggle("Add new .acsm files from the Downloads folder", isOn: $model.watchDownloads)
+            Toggle("Move an .acsm file to the Trash after its download", isOn: $model.trashACSM)
+            if model.isDefaultACSMApp {
+                Label("Shelve opens .acsm files", systemImage: "checkmark.circle")
+                    .foregroundStyle(.secondary)
+            } else {
+                Button("Open .acsm files with Shelve") { model.makeDefaultACSMApp() }
+            }
+            if model.signedIn {
+                Divider()
+                Button("Remove registration…", action: removeRegistration)
+            }
+        }
+        .toggleStyle(.checkbox)
+        .padding(16)
+        .frame(width: 330, alignment: .leading)
+        .onAppear { model.refreshDefaultApp() }
+    }
+}
+
+private struct LoanList: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Loans")
+                .font(.headline)
+            ForEach(model.loans) { loan in
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(loan.title).lineLimit(1).truncationMode(.middle)
+                        if let date = loan.returnBy {
+                            Text("Ends \(date.formatted(date: .abbreviated, time: .shortened))")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                    if model.returningLoan == loan.id {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Button("Return") { model.returnLoan(loan) }
+                            .disabled(model.returningLoan != nil)
+                    }
+                }
+            }
+            if let error = model.loanError {
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(16)
+        .frame(width: 330, alignment: .leading)
     }
 }
 
@@ -150,12 +240,21 @@ private struct SupportedDevicesList: View {
 // MARK: E-reader not connected
 
 private struct ConnectPrompt: View {
+    @EnvironmentObject private var model: AppModel
+
     var body: some View {
         VStack(spacing: 18) {
             PlugAnimation()
             Text("Connect your e-reader to add books")
                 .font(.title3)
                 .foregroundStyle(.secondary)
+            if !model.waitingFiles.isEmpty {
+                Text(model.waitingFiles.count == 1
+                     ? "1 book waits for your e-reader"
+                     : "\(model.waitingFiles.count) books wait for your e-reader")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -263,8 +362,11 @@ private struct DropZone: View {
             Image(systemName: "arrow.down.doc")
                 .font(.system(size: 34))
                 .foregroundStyle(targeted ? Color.accentColor : .secondary)
-            Text("Drop .acsm files here")
+            Text("Drop books here")
                 .font(.title3)
+            Text(".acsm, .epub or .pdf")
+                .font(.caption)
+                .foregroundStyle(.secondary)
             Button("Choose files…") { choose() }
         }
         .frame(maxWidth: .infinity)
@@ -276,7 +378,7 @@ private struct DropZone: View {
         )
         .dropDestination(for: URL.self) { urls, _ in
             model.add(urls)
-            return urls.contains { $0.pathExtension.lowercased() == "acsm" }
+            return urls.contains { AppModel.bookExtensions.contains($0.pathExtension.lowercased()) }
         } isTargeted: { targeted = $0 }
     }
 
@@ -285,9 +387,7 @@ private struct DropZone: View {
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
         panel.directoryURL = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
-        if let type = UTType(filenameExtension: "acsm") {
-            panel.allowedContentTypes = [type]
-        }
+        panel.allowedContentTypes = AppModel.bookExtensions.compactMap { UTType(filenameExtension: $0) }
         if panel.runModal() == .OK {
             model.add(panel.urls)
         }
