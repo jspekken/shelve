@@ -2,11 +2,11 @@
   <img src="docs/logo.png" width="128" height="128" alt="Shelve logo: four books on a shelf">
 </p>
 
-# Shelve
+# Shelve: put .acsm ebooks on your Kobo from a Mac
 
-A small macOS app that puts your Adobe DRM ebooks on your e-reader. Drop an `.acsm` file on the window and Shelve downloads the book and copies it to the connected device. Plain `.epub` and `.pdf` files work too.
+Shelve is a small, open-source macOS app that puts your Adobe DRM ebooks on your e-reader. Drop an `.acsm` file on the window and Shelve downloads the book and copies it to the connected Kobo or other device. Plain `.epub` and `.pdf` files work too.
 
-It exists because the usual route, Adobe Digital Editions, crashes a lot, and the alternative, Calibre with plugins, is more than most people need for this one job.
+It is a simple alternative to Adobe Digital Editions for Mac. It exists because Adobe Digital Editions crashes a lot, and the other route, Calibre with plugins, is more than most people need for this one job.
 
 **Shelve does not remove DRM.** The books stay protected, exactly as they would be with Adobe Digital Editions. Your e-reader opens them because it is authorized with the same Adobe ID.
 
@@ -57,9 +57,15 @@ These cannot work:
 - An Adobe ID
 - An e-reader that is authorized with that same Adobe ID
 
+## Download
+
+Get the newest `Shelve-<version>-arm64.zip` from the [releases page](https://github.com/jspekken/shelve/releases), unzip it, and move `Shelve.app` to your Applications folder.
+
+The app is not notarized, so macOS blocks it on first start. Open System Settings, go to "Privacy & Security", and click "Open Anyway".
+
 ## Build
 
-There is no prebuilt download yet. You need the Xcode command line tools and [Homebrew](https://brew.sh).
+To build Shelve yourself, you need the Xcode command line tools and [Homebrew](https://brew.sh).
 
 ```sh
 brew install openssl libzip pugixml
@@ -112,6 +118,36 @@ The code that handles credentials is in `Sources/Shelve/AppModel.swift`, in `sig
 - The check that warns about a different Adobe ID on the e-reader reads `.adobe-digital-editions/activation.xml` on the device. It has had little testing.
 - Shelve depends on a reimplementation of Adobe's protocol. Adobe can change its servers at any time and break it.
 
+## Questions
+
+### How do I open an .acsm file on a Mac?
+
+An `.acsm` file is a download ticket, not the ebook itself. You need an app that hands the ticket to Adobe's content server with your Adobe ID. Adobe Digital Editions does that, and so does Shelve: drop the `.acsm` file on the Shelve window and you get the EPUB or PDF.
+
+### Adobe Digital Editions keeps crashing on my Mac. What can I use instead?
+
+Shelve does the one thing most people use Adobe Digital Editions for: download the book behind an `.acsm` file and copy it to an e-reader. It can reuse the authorization that Adobe Digital Editions already has on your Mac, so you do not have to sign in again.
+
+### How do I transfer an .acsm ebook to a Kobo?
+
+Connect the Kobo with USB, drop the `.acsm` file on Shelve, wait for the copy, and click "Eject". The Kobo must be authorized with the same Adobe ID as your Mac.
+
+### Does Shelve remove DRM or convert .acsm to a DRM-free EPUB?
+
+No. The book you get is the same protected EPUB or PDF that Adobe Digital Editions gives you. Shelve does not remove DRM and never will.
+
+### Does it work with ebooks from the library?
+
+It should, because a library loan is an `.acsm` file like any other, and Shelve can return a loan early. Loans have not been tested yet, so please report how it goes.
+
+### Do I need Calibre or Adobe Digital Editions installed?
+
+No. Shelve works on its own. If Adobe Digital Editions is already authorized on your Mac, Shelve can reuse that registration, but it does not need the app.
+
+### Does Shelve work on Windows or Linux?
+
+No, macOS only. On Linux, the [libgourou](https://forge.soutade.fr/soutade/libgourou) command-line tools do the same download.
+
 ## Adding a device
 
 A device is one entry in `SupportedDevice.all` in `Sources/Shelve/AppModel.swift`:
@@ -132,6 +168,7 @@ Sources/Shelve/Tool.swift        Runs the bundled libgourou tools
 tools/authorize_reader.cpp       Authorizes an e-reader for your Adobe ID
 scripts/build.sh                 Builds the tools and the app bundle
 scripts/make-icon.sh             Draws the app icon and the README logo
+scripts/make-social.swift        Draws docs/social-preview.png for the repository settings
 Resources/AppIcon.icns           The app icon
 Info.plist                       App bundle metadata
 ```
