@@ -91,7 +91,7 @@ Adobe needs to know the computer that downloads a book. Shelve offers two ways t
 
 **Sign in with your Adobe ID.** Shelve registers this Mac as a new computer. This counts against the limit of registered computers on your Adobe ID.
 
-"Remove registration…" at the bottom of the window deletes only Shelve's own copy. It never touches the registration of Adobe Digital Editions. If you signed in with your Adobe ID, the registration still counts on Adobe's side after you remove it locally.
+"Remove registration…" in "Settings" deletes only Shelve's own copy. It never touches the registration of Adobe Digital Editions. If you signed in with your Adobe ID, the registration still counts on Adobe's side after you remove it locally.
 
 ## Privacy and security
 
