@@ -106,7 +106,14 @@ jobs:
           The beta also fixes the early return command, keeps same-named books, processes files added during transfers and lets you retry failed copies.
           NOTES
           fi
-          # If the tag does not exist, this command creates it on the built commit.
+          # A pushed tag already identifies the build. Passing --target as well
+          # can require workflow write access when workflow files differ from main.
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            tag_args=(--verify-tag)
+          else
+            # A manual release from a branch creates its tag on the built commit.
+            tag_args=(--target "$GITHUB_SHA")
+          fi
           gh release create "v$VERSION" "build/Shelve-$VERSION-arm64.zip" \
-            --target "$GITHUB_SHA" \
+            "${tag_args[@]}" \
             --title "Shelve $VERSION" --notes-file notes.md --generate-notes --prerelease
