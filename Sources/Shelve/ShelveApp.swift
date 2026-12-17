@@ -66,7 +66,7 @@ private struct ReaderBar: View {
                 Spacer()
                 if model.readerURL != nil {
                     Button(model.copying ? "Copying…" : "Eject") { model.eject() }
-                        .disabled(model.copying)
+                        .disabled(model.copying || model.authorizingReader)
                 }
             }
             if let reader = model.reader, !reader.tested {
@@ -91,6 +91,7 @@ private struct ReaderBar: View {
                 ProgressView().controlSize(.small)
             } else if model.canAuthorizeReader {
                 Button("Authorize this e-reader…") { confirmAuthorize = true }
+                    .disabled(model.copying)
                     .confirmationDialog("Authorize this e-reader for your Adobe ID?", isPresented: $confirmAuthorize) {
                         Button("Authorize") { model.authorizeReader() }
                         Button("Cancel", role: .cancel) {}
@@ -417,6 +418,7 @@ private struct BookList: View {
 }
 
 private struct BookRow: View {
+    @EnvironmentObject private var model: AppModel
     let book: Book
 
     var body: some View {
@@ -430,6 +432,9 @@ private struct BookRow: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
+            if isFailure, book.file != nil {
+                Button("Retry") { model.retry(book) }
+            }
         }
         .padding(.vertical, 7)
     }
@@ -458,7 +463,7 @@ private struct BookRow: View {
         switch book.state {
         case .queued: return "In the queue"
         case .downloading: return "Downloading…"
-        case .waitingForReader: return "Downloaded. Connect the e-reader."
+        case .waitingForReader: return "Waiting to copy…"
         case .onReader: return "On the e-reader"
         case .failed(let message): return message
         }

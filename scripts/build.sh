@@ -34,11 +34,21 @@ if [ ! -d "$GOUROU/lib/updfparser" ]; then
     git -C "$GOUROU/lib/updfparser" checkout --quiet "$UPDFPARSER_COMMIT"
 fi
 
-mkdir -p "$TOOLS"
+# Apply our small downloader extension to build copies only.
+PATCHED="$OUT/loan-export"
+mkdir -p "$TOOLS" "$PATCHED/include" "$PATCHED/utils"
+cp "$GOUROU"/include/*.h "$PATCHED/include/"
+cp "$GOUROU/utils/acsmdownloader.cpp" "$PATCHED/utils/"
+patch -s -d "$PATCHED" -p0 < "$ROOT/tools/loan-export.patch"
+
+clang++ -std=c++17 -I"$ROOT/tools" -I"$PUGIXML/include" "$ROOT/Tests/loan_export.cpp" \
+    "$PUGIXML/lib/libpugixml.a" -o "$PATCHED/test-export"
+"$PATCHED/test-export"
+
 build_tool() {
     # $1 = output name, $2 = source file with main()
     clang++ -O2 -std=c++17 -w \
-        -I"$GOUROU/include" -I"$GOUROU/lib/updfparser/include" -I"$GOUROU/utils" \
+        -I"$PATCHED/include" -I"$ROOT/tools" -I"$GOUROU/lib/updfparser/include" -I"$GOUROU/utils" \
         -I"$OPENSSL/include" -I"$PUGIXML/include" -I"$LIBZIP/include" \
         "$GOUROU"/src/*.cpp "$GOUROU"/lib/updfparser/src/*.cpp \
         "$GOUROU/utils/drmprocessorclientimpl.cpp" "$GOUROU/utils/utils_common.cpp" \
@@ -50,7 +60,8 @@ build_tool() {
 # Three libgourou tools: download, activation, and loans.
 # The DRM removal tool of libgourou is not built.
 HELPERS="acsmdownloader adept_activate adept_loan_mgt authorize_reader"
-for tool in acsmdownloader adept_activate adept_loan_mgt; do
+build_tool acsmdownloader "$PATCHED/utils/acsmdownloader.cpp"
+for tool in adept_activate adept_loan_mgt; do
     build_tool "$tool" "$GOUROU/utils/$tool.cpp"
 done
 # The tool of this project that authorizes an e-reader.
@@ -69,7 +80,7 @@ cp "$BIN" "$APP/Contents/MacOS/Shelve"
 cp "$ROOT/Info.plist" "$APP/Contents/Info.plist"
 # Optional overrides, used by the release workflow.
 if [ -n "${VERSION:-}" ]; then
-    plutil -replace CFBundleShortVersionString -string "$VERSION" "$APP/Contents/Info.plist"
+    plutil -replace CFBundleShortVersionString -string "${VERSION%%-*}" "$APP/Contents/Info.plist"
 fi
 if [ -n "${MIN_MACOS:-}" ]; then
     plutil -replace LSMinimumSystemVersion -string "$MIN_MACOS" "$APP/Contents/Info.plist"

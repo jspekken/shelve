@@ -53,7 +53,7 @@ These cannot work:
 
 ## Requirements
 
-- macOS 13 or later on Apple silicon. Intel Macs are untested, and the build script assumes Homebrew in `/opt/homebrew`.
+- The release ZIP requires macOS 15 or later on Apple silicon. The Swift source targets macOS 13, but a local build also depends on the macOS versions required by Homebrew libraries. Intel Macs are untested, and the build script assumes Homebrew in `/opt/homebrew`.
 - An Adobe ID
 - An e-reader that is authorized with that same Adobe ID
 
@@ -72,6 +72,8 @@ brew install openssl libzip pugixml
 ./scripts/build.sh
 open build/Shelve.app
 ```
+
+Run `swift test` to test transfers and loan sync with temporary files. The build script also runs a C++ test for loan export. Neither test needs an Adobe ID or a connected device.
 
 The build script:
 
@@ -102,7 +104,8 @@ What it stores, all under `~/Library/Application Support/Shelve`:
 | Path | Content |
 | --- | --- |
 | `adept/` | Your Adobe registration: `activation.xml`, `device.xml`, `devicesalt`. Readable only by your user account. Treat this folder like a password. |
-| `Pending/` | Downloaded books that wait for the e-reader |
+| `adept/loans/`, `adept/LoanTokens/` | Loan return records and the latest signed loan data for each provider |
+| `Pending/` | Books waiting for transfer and their associated signed loan data |
 | `Sent/` | A copy of each book that was put on the e-reader |
 
 Your Adobe password is passed to `adept_activate` through stdin and is not stored.
@@ -114,7 +117,7 @@ The code that handles credentials is in `Sources/Shelve/AppModel.swift`, in `sig
 - Only Kobo is tested. The other devices in the list come from documentation.
 - The app is not sandboxed and not notarized.
 - Authorizing an e-reader is experimental and uses one of the e-reader registrations of your Adobe ID.
-- A book with the same file name that is already in the top folder of the e-reader is replaced.
+- Shelve adds a number to duplicate filenames, so sending a book twice can leave two copies.
 - The check that warns about a different Adobe ID on the e-reader reads `.adobe-digital-editions/activation.xml` on the device. It has had little testing.
 - Shelve depends on a reimplementation of Adobe's protocol. Adobe can change its servers at any time and break it.
 
@@ -138,7 +141,11 @@ No. The book you get is the same protected EPUB or PDF that Adobe Digital Editio
 
 ### Does it work with ebooks from the library?
 
-It should, because a library loan is an `.acsm` file like any other, and Shelve can return a loan early. Loans have not been tested yet, so please report how it goes.
+Library loan transfers are experimental. Open a fresh library `.acsm` file in Shelve. Earlier versions discarded the signed loan token, so copying an old EPUB or PDF alone cannot repair a failed transfer.
+
+On a reader authorized for the same account, Shelve updates the signed loan token and matching license service in `.adobe-digital-editions/activation.xml`. It keeps the reader's registration, newer tokens and other providers' loans. Quit Adobe Digital Editions before transferring. For readers that hide the authorization file, use Adobe Digital Editions.
+
+If you try [a Libby loan on Kobo](https://github.com/jspekken/shelve/issues/3), please report the model, firmware, format and whether it opened. Keep your registration and loan files private.
 
 ### Do I need Calibre or Adobe Digital Editions installed?
 
@@ -164,6 +171,10 @@ Test the entry with a real device and open a pull request that says which model 
 ```
 Sources/Shelve/ShelveApp.swift   Window, views, and the plug animation
 Sources/Shelve/AppModel.swift    Registration, download queue, device detection, copy
+Sources/Shelve/BookTransfer.swift  Stages books and copies them to the reader
+Sources/Shelve/LoanSync.swift    Merges signed loan data into a matching reader
+tools/loan-export.patch          Extends the downloader in the build directory
+tools/loan_export.h              Extracts the signed loan data
 Sources/Shelve/Tool.swift        Runs the bundled libgourou tools
 tools/authorize_reader.cpp       Authorizes an e-reader for your Adobe ID
 scripts/build.sh                 Builds the tools and the app bundle

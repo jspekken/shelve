@@ -5,6 +5,7 @@ let package = Package(
     name: "Shelve",
     platforms: [.macOS(.v13)],
     targets: [
-        .executableTarget(name: "Shelve", path: "Sources/Shelve")
+        .executableTarget(name: "Shelve", path: "Sources/Shelve"),
+        .testTarget(name: "ShelveTests", dependencies: ["Shelve"])
     ]
 )

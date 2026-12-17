@@ -1,0 +1,31 @@
+--- include/fulfillment_item.h
++++ include/fulfillment_item.h
+@@ -72,4 +72,6 @@
+         LoanToken* getLoanToken();
+-
++
++        const pugi::xml_document& fulfillmentReply() const { return fulfillDoc; }
++
+     private:
+         pugi::xml_document fulfillDoc;
+--- utils/acsmdownloader.cpp
++++ utils/acsmdownloader.cpp
+@@ -38,4 +38,5 @@
+ #include "drmprocessorclientimpl.h"
+ #include "utils_common.h"
+-
++#include "loan_export.h"
++
+ static const char* deviceFile     = "device.xml";
+@@ -121,3 +122,10 @@
+                 serializeLoanToken(item);
+-
++                pugi::xml_document data;
++                if (outputDir && exportLoan(item->fulfillmentReply(), data))
++                {
++                    std::string path = std::string(outputDir) + "/loan.xml";
++                    if (!data.save_file(path.c_str(), "", pugi::format_raw))
++                        throw std::runtime_error("Cannot save the signed loan token.");
++                }
++
+                 delete item;
