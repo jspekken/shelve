@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version to release, for example 0.1.0. Empty = build only."
+        description: "Version to release, for example 0.3.0-beta. Empty = build only."
         required: false
         type: string
 
@@ -42,8 +42,8 @@ jobs:
             VERSION="0.0.0-dev"
             RELEASE=false
           fi
-          if [ "$RELEASE" = true ] && ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "Not a version number: $VERSION. Use three numbers, for example 0.1.0." >&2
+          if [ "$RELEASE" = true ] && ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-beta)?$ ]]; then
+            echo "Not a version number: $VERSION. Use three numbers and an optional -beta suffix." >&2
             exit 1
           fi
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
@@ -87,7 +87,14 @@ jobs:
 
           Shelve does not remove DRM. The zip contains tools built from [libgourou](https://forge.soutade.fr/soutade/libgourou) (LGPL-3.0).
           NOTES
-          # If the tag does not exist, this command creates it on the built commit.
+          # A pushed tag already identifies the build. Passing --target as well
+          # can require workflow write access when workflow files differ from main.
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            tag_args=(--verify-tag)
+          else
+            # A manual release from a branch creates its tag on the built commit.
+            tag_args=(--target "$GITHUB_SHA")
+          fi
           gh release create "v$VERSION" "build/Shelve-$VERSION-arm64.zip" \
-            --target "$GITHUB_SHA" \
+            "${tag_args[@]}" \
             --title "Shelve $VERSION" --notes-file notes.md --generate-notes --prerelease
