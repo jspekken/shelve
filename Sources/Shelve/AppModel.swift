@@ -95,6 +95,8 @@ final class AppModel: ObservableObject {
     @Published var signingIn = false
     @Published var signInError: String?
     @Published var ejectError: String?
+    /// True after the app ejected the e-reader, until one connects again.
+    @Published private(set) var canDisconnect = false
     /// True while the app copies books to the e-reader.
     @Published private(set) var copying = false
     /// The book that the app copies at this moment.
@@ -112,12 +114,15 @@ final class AppModel: ObservableObject {
     // Settings
     @Published var watchDownloads = false {
         didSet {
-            UserDefaults.standard.set(watchDownloads, forKey: "watchDownloads")
+            services.defaults.set(watchDownloads, forKey: "watchDownloads")
             if watchDownloads { startWatching() } else { stopWatching() }
         }
     }
     @Published var trashACSM = false {
-        didSet { UserDefaults.standard.set(trashACSM, forKey: "trashACSM") }
+        didSet { services.defaults.set(trashACSM, forKey: "trashACSM") }
+    }
+    @Published var autoEject = false {
+        didSet { services.defaults.set(autoEject, forKey: "autoEject") }
     }
     @Published private(set) var isDefaultACSMApp = false
 
@@ -126,8 +131,7 @@ final class AppModel: ObservableObject {
     static let acsmType = UTType("local.shelve.acsm") ?? UTType(filenameExtension: "acsm")
 
     private let fileManager = FileManager.default
-    private let tool: Tool.Runner
-    private let trash: (URL) throws -> Void
+    private let services: Services
     @Published private var downloading = false
     private var downloadTask: Task<Void, Never>?
     private var watchSource: DispatchSourceFileSystemObject?
@@ -149,11 +153,9 @@ final class AppModel: ObservableObject {
     /// Loan records of a removed registration, in one folder for each Adobe ID.
     private var savedLoansDir: URL { supportDir.appendingPathComponent("SavedLoans", isDirectory: true) }
 
-    init(supportDir: URL, tool: @escaping Tool.Runner = { await Tool.run($0, $1, stdin: $2) },
-         trash: @escaping (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }) {
+    init(supportDir: URL, services: Services = Services()) {
         self.supportDir = supportDir
-        self.tool = tool
-        self.trash = trash
+        self.services = services
         for dir in [supportDir, queueDir, pendingDir, sentDir] {
             try? fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
         }
@@ -174,7 +176,7 @@ final class AppModel: ObservableObject {
 
     private convenience init() {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        self.init(supportDir: base.appendingPathComponent("Shelve", isDirectory: true))
+        self.init(supportDir: base.appendingPathComponent("Shelve", isDirectory: true), services: .live)
         let center = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification] {
             center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
@@ -183,8 +185,9 @@ final class AppModel: ObservableObject {
         }
         refreshReader()
         refreshDefaultApp()
-        trashACSM = UserDefaults.standard.bool(forKey: "trashACSM")
-        watchDownloads = UserDefaults.standard.bool(forKey: "watchDownloads")
+        trashACSM = services.defaults.bool(forKey: "trashACSM")
+        autoEject = services.defaults.bool(forKey: "autoEject")
+        watchDownloads = services.defaults.bool(forKey: "watchDownloads")
         // A property observer does not run in init.
         if watchDownloads { startWatching() }
         pump()
@@ -200,7 +203,7 @@ final class AppModel: ObservableObject {
             // adept_activate refuses an output directory that exists.
             try? fileManager.removeItem(at: adeptDir)
             // The password goes through stdin, so that it does not show in the process list.
-            let result = await tool("adept_activate", ["-u", email, "-O", adeptDir.path], password + "\n")
+            let result = await services.tool("adept_activate", ["-u", email, "-O", adeptDir.path], password + "\n")
             let ok = result.status == 0
                 && fileManager.fileExists(atPath: adeptDir.appendingPathComponent("activation.xml").path)
             if !ok {
@@ -467,7 +470,7 @@ final class AppModel: ObservableObject {
         }
         defer { try? fileManager.removeItem(at: temp) }
 
-        let result = await tool("acsmdownloader", ["-D", adeptDir.path, "-O", temp.path, acsm.path], nil)
+        let result = await services.tool("acsmdownloader", ["-D", adeptDir.path, "-O", temp.path, acsm.path], nil)
         let produced = ((try? fileManager.contentsOfDirectory(at: temp, includingPropertiesForKeys: nil)) ?? [])
             .first { ["epub", "pdf"].contains($0.pathExtension.lowercased()) }
 
@@ -496,7 +499,7 @@ final class AppModel: ObservableObject {
         }
         try? fileManager.removeItem(at: acsm)
         if trashACSM, let original {
-            try? trash(original)
+            try? services.trash(original)
         }
         reloadLoans()
         copyToReader()
@@ -583,7 +586,7 @@ final class AppModel: ObservableObject {
         returningLoan = loan.id
         loanError = nil
         Task {
-            let result = await tool("adept_loan_mgt", ["-D", adeptDir.path, "-r", loan.id], nil)
+            let result = await services.tool("adept_loan_mgt", ["-D", adeptDir.path, "-r", loan.id], nil)
             if result.status != 0 || !result.output.contains("successfully returned") {
                 loanError = Tool.friendlyError(result.output)
             }
@@ -611,16 +614,15 @@ final class AppModel: ObservableObject {
 
     /// Moves the copies on this Mac to the Trash. The books on the e-reader stay.
     func trashSent() {
-        for file in sentFiles { try? trash(file) }
+        for file in sentFiles { try? services.trash(file) }
         refreshSent()
     }
 
     // MARK: E-reader
 
     func refreshReader() {
-        let volumes = fileManager.mountedVolumeURLs(includingResourceValuesForKeys: nil, options: [.skipHiddenVolumes]) ?? []
         var found: (url: URL, device: SupportedDevice)?
-        for volume in volumes {
+        for volume in services.volumes() {
             if let device = SupportedDevice.all.first(where: {
                 fileManager.fileExists(atPath: volume.appendingPathComponent($0.marker).path)
             }) {
@@ -630,7 +632,7 @@ final class AppModel: ObservableObject {
         }
         readerURL = found?.url
         reader = found?.device
-        if readerURL == nil { ejectError = nil }
+        if readerURL == nil { ejectError = nil } else { canDisconnect = false }
         checkReaderAuthorization()
         copyToReader()
     }
@@ -640,11 +642,12 @@ final class AppModel: ObservableObject {
         guard let readerURL, !copying, !authorizingReader else { return }
         ejectError = nil
         do {
-            try NSWorkspace.shared.unmountAndEjectDevice(at: readerURL)
+            try services.eject(readerURL)
         } catch {
             ejectError = "macOS did not eject the e-reader. Do not disconnect it. \(error.localizedDescription)"
         }
         refreshReader()
+        canDisconnect = ejectError == nil
     }
 
     func retry(_ book: Book) {
@@ -668,7 +671,7 @@ final class AppModel: ObservableObject {
                 try fileManager.removeItem(at: request)
             }
             if let file = book.file, fileManager.fileExists(atPath: file.path) {
-                try trash(file)
+                try services.trash(file)
                 try? fileManager.removeItem(at: file.appendingPathExtension("loan.xml"))
             }
             books.removeAll { $0.id == book.id }
@@ -684,7 +687,6 @@ final class AppModel: ObservableObject {
         let sent = sentDir
         let adept = adeptDir
         Task {
-            defer { copying = false }
             // Read the live queue after each await. A download may have finished
             // while we were copying, or the mounted reader may have changed.
             while let volume = readerURL, let device = reader,
@@ -703,7 +705,22 @@ final class AppModel: ObservableObject {
                     setState(.failed(error.localizedDescription), for: book.id)
                 }
             }
+            copying = false
+            ejectIfDone()
         }
+    }
+
+    /// Ejects the e-reader after a copy, if the user wants that and nothing else
+    /// needs the e-reader: no download, no waiting book and no failed copy.
+    private func ejectIfDone() {
+        guard autoEject, !downloading, !books.contains(where: { book in
+            switch book.state {
+            case .queued, .downloading, .waitingForReader: return true
+            case .failed: return book.file != nil
+            case .onReader: return false
+            }
+        }) else { return }
+        eject()
     }
 
     /// Compares the Adobe user ID of this Mac with the Adobe user ID on the e-reader.
@@ -739,7 +756,7 @@ final class AppModel: ObservableObject {
         let adobeDir = readerURL.appendingPathComponent(activationPath).deletingLastPathComponent()
         authorizingReader = true
         Task {
-            let result = await tool("authorize_reader", ["-D", adeptDir.path, "-r", adobeDir.path], nil)
+            let result = await services.tool("authorize_reader", ["-D", adeptDir.path, "-r", adobeDir.path], nil)
             authorizingReader = false
             copyToReader()
             checkReaderAuthorization()

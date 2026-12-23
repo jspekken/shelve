@@ -31,6 +31,7 @@ All of this is optional and lives behind the links at the bottom of the window.
 
 - **Straight from the browser.** In "Settings" you can make Shelve the app that opens `.acsm` files, and you can let it pick up new `.acsm` files from your Downloads folder. Shelve downloads the book immediately, because the link in an `.acsm` file expires. The book then waits until you connect your e-reader, also if you quit Shelve in between. Files that were already in Downloads are left alone.
 - **Clean up.** Shelve can move an `.acsm` file to the Trash after its download.
+- **Automatic eject.** Shelve can eject the e-reader after the last copy. It does not eject while a download runs or after a copy that failed.
 - **Library loans.** When you have borrowed books, a "Loans" link shows when each loan ends and lets you return a book early. Shelve only knows the loans that it downloaded itself.
 - **Authorize a new e-reader.** If the connected e-reader has no Adobe authorization and shows its `.adobe-digital-editions` folder, Shelve offers to authorize it for your Adobe ID. It never replaces an authorization that is already on the device. This is experimental: it is built after the same function in the [ACSM plugin for Calibre](https://github.com/Leseratte10/acsm-calibre-plugin), and it has not been tested against a real device yet.
 
@@ -182,6 +183,7 @@ tools/loan-export.patch          Extends the downloader in the build directory
 tools/loan_export.h              Extracts the signed loan data
 tools/network-timeout.patch      Stops a download when the server does not answer
 Sources/Shelve/Tool.swift        Runs the bundled libgourou tools
+Sources/Shelve/Services.swift    The contact with the Mac: tools, disks, Trash. Tests replace it
 tools/authorize_reader.cpp       Authorizes an e-reader for your Adobe ID
 scripts/build.sh                 Builds the tools and the app bundle
 scripts/make-icon.sh             Draws the app icon and the README logo

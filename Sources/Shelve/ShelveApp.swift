@@ -155,6 +155,7 @@ private struct SettingsList: View {
                 .font(.headline)
             Toggle("Add new .acsm files from the Downloads folder", isOn: $model.watchDownloads)
             Toggle("Move an .acsm file to the Trash after its download", isOn: $model.trashACSM)
+            Toggle("Eject the e-reader after the last copy", isOn: $model.autoEject)
             if model.isDefaultACSMApp {
                 Label("Shelve opens .acsm files", systemImage: "checkmark.circle")
                     .foregroundStyle(.secondary)
@@ -256,12 +257,20 @@ private struct SupportedDevicesList: View {
 // MARK: E-reader not connected
 
 private struct ConnectPrompt: View {
+    @EnvironmentObject private var model: AppModel
+
     var body: some View {
         VStack(spacing: 18) {
             PlugAnimation()
-            Text("Connect your e-reader to add books")
-                .font(.title3)
-                .foregroundStyle(.secondary)
+            if model.canDisconnect {
+                Label("You can disconnect the e-reader", systemImage: "checkmark.circle.fill")
+                    .font(.title3)
+                    .foregroundStyle(.green)
+            } else {
+                Text("Connect your e-reader to add books")
+                    .font(.title3)
+                    .foregroundStyle(.secondary)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
