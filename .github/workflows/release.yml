@@ -51,6 +51,21 @@ jobs:
           # Homebrew builds its libraries for the macOS version of the runner.
           echo "MIN_MACOS=$(sw_vers -productVersion | cut -d. -f1).0" >> "$GITHUB_ENV"
 
+      # GitHub refuses to create a release (HTTP 403) on a commit that changes
+      # workflow files compared with the default branch, and GITHUB_TOKEN cannot
+      # get that permission. Stop here instead of after the build. A pushed tag
+      # is not affected, because the publish step does not send a target for it.
+      - name: Check the workflow files
+        if: env.RELEASE == 'true' && github.ref_type == 'branch'
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          git fetch --quiet --depth=1 origin "$DEFAULT_BRANCH"
+          if ! git diff --quiet FETCH_HEAD HEAD -- .github/workflows; then
+            echo "The workflow files on $GITHUB_REF_NAME differ from $DEFAULT_BRANCH. Merge them first, or push the tag v$VERSION yourself." >&2
+            exit 1
+          fi
+
       - name: Test loan sync and transfers
         run: swift test
 
