@@ -21,6 +21,8 @@ It is a simple alternative to Adobe Digital Editions for Mac. It exists because 
 3. Shelve downloads each `.acsm` book with your Adobe ID and copies all books to the e-reader.
 4. Click "Eject" and disconnect.
 
+If a download or a copy fails, click "Retry". You can cancel a running download, and you can remove a book from the list with the cross next to it.
+
 An `.acsm` file is not a book. It is a small ticket from the shop or library that says where to download the book and under which license. Shelve hands that ticket to Adobe's content server, the same way Adobe Digital Editions does.
 
 ## More than drag and drop

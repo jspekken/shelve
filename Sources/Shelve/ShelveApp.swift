@@ -428,8 +428,24 @@ private struct BookRow: View {
             if book.canRetry {
                 Button("Retry") { model.retry(book) }
             }
+            if book.state == .downloading {
+                Button("Cancel") { model.cancelDownload() }
+            } else {
+                Button { model.remove(book) } label: { Image(systemName: "xmark") }
+                    .buttonStyle(.borderless)
+                    .disabled(model.copyingBook == book.id)
+                    .help(removeHelp)
+                    .accessibilityLabel(removeHelp)
+            }
         }
         .padding(.vertical, 7)
+    }
+
+    private var removeHelp: String {
+        switch book.state {
+        case .onReader: return "Remove from this list. The book stays on the e-reader."
+        default: return book.file == nil ? "Remove from this list" : "Move this book to the Trash"
+        }
     }
 
     private var isFailure: Bool {

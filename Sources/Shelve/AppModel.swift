@@ -91,6 +91,8 @@ final class AppModel: ObservableObject {
     @Published var ejectError: String?
     /// True while the app copies books to the e-reader.
     @Published private(set) var copying = false
+    /// The book that the app copies at this moment.
+    @Published private(set) var copyingBook: UUID?
 
     @Published private(set) var loans: [Loan] = []
     @Published private(set) var returningLoan: String?
@@ -118,7 +120,9 @@ final class AppModel: ObservableObject {
 
     private let fileManager = FileManager.default
     private let tool: Tool.Runner
+    private let trash: (URL) throws -> Void
     private var downloading = false
+    private var downloadTask: Task<Void, Never>?
     private var watchSource: DispatchSourceFileSystemObject?
     private var watchStart = Date()
     private var seenDownloads = Set<String>()
@@ -136,9 +140,11 @@ final class AppModel: ObservableObject {
     /// A copy of each book that the app put on the e-reader.
     var sentDir: URL { supportDir.appendingPathComponent("Sent", isDirectory: true) }
 
-    init(supportDir: URL, tool: @escaping Tool.Runner = { await Tool.run($0, $1, stdin: $2) }) {
+    init(supportDir: URL, tool: @escaping Tool.Runner = { await Tool.run($0, $1, stdin: $2) },
+         trash: @escaping (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }) {
         self.supportDir = supportDir
         self.tool = tool
+        self.trash = trash
         for dir in [supportDir, queueDir, pendingDir, sentDir] {
             try? fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
         }
@@ -375,11 +381,17 @@ final class AppModel: ObservableObject {
               let book = books.last(where: { $0.state == .queued }), let request = book.request else { return }
         downloading = true
         setState(.downloading, for: book.id)
-        Task {
+        downloadTask = Task {
             await download(book.id, request, original: book.original)
             downloading = false
+            downloadTask = nil
             pump()
         }
+    }
+
+    /// Stops the current download. The book stays in the list, so that the user can try again.
+    func cancelDownload() {
+        downloadTask?.cancel()
     }
 
     private func download(_ id: UUID, _ acsm: URL, original: URL?) async {
@@ -401,7 +413,7 @@ final class AppModel: ObservableObject {
                 try? fileManager.removeItem(at: acsm)
                 if let index = books.firstIndex(where: { $0.id == id }) { books[index].request = nil }
             }
-            setState(.failed(Tool.friendlyError(result.output)), for: id)
+            setState(.failed(Task.isCancelled ? "You canceled the download." : Tool.friendlyError(result.output)), for: id)
             return
         }
 
@@ -421,7 +433,7 @@ final class AppModel: ObservableObject {
         }
         try? fileManager.removeItem(at: acsm)
         if trashACSM, let original {
-            try? fileManager.trashItem(at: original, resultingItemURL: nil)
+            try? trash(original)
         }
         reloadLoans()
         copyToReader()
@@ -560,6 +572,25 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Removes a book from the list. A book that is not on the e-reader yet goes
+    /// to the Trash. This does not change the e-reader or the original file.
+    func remove(_ book: Book) {
+        guard let book = books.first(where: { $0.id == book.id }),
+              book.state != .downloading, book.id != copyingBook else { return }
+        do {
+            if let request = book.request, fileManager.fileExists(atPath: request.path) {
+                try fileManager.removeItem(at: request)
+            }
+            if let file = book.file, fileManager.fileExists(atPath: file.path) {
+                try trash(file)
+                try? fileManager.removeItem(at: file.appendingPathExtension("loan.xml"))
+            }
+            books.removeAll { $0.id == book.id }
+        } catch {
+            setState(.failed(error.localizedDescription), for: book.id)
+        }
+    }
+
     func copyToReader() {
         guard readerURL != nil, reader != nil, !copying, !authorizingReader,
               books.contains(where: { $0.state == .waitingForReader }) else { return }
@@ -573,11 +604,15 @@ final class AppModel: ObservableObject {
             while let volume = readerURL, let device = reader,
                   let book = books.last(where: { $0.state == .waitingForReader }),
                   let file = book.file {
+                copyingBook = book.id
+                defer { copyingBook = nil }
                 do {
                     try await Task.detached {
                         try BookTransfer.send(file, to: volume, reader: device, adept: adept, sent: sent)
                     }.value
                     setState(.onReader, for: book.id)
+                    // Another book can use this place in the Pending folder now.
+                    if let index = books.firstIndex(where: { $0.id == book.id }) { books[index].file = nil }
                 } catch {
                     setState(.failed(error.localizedDescription), for: book.id)
                 }

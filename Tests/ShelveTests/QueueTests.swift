@@ -119,3 +119,75 @@ final class QueueTests: XCTestCase {
         XCTAssertEqual(AppModel(supportDir: support).books.count, 0)
     }
 }
+
+extension QueueTests {
+    func testRemovedBookDoesNotComeBack() async throws {
+        var trashed: [String] = []
+        let model = AppModel(supportDir: support, trash: {
+            trashed.append($0.lastPathComponent)
+            try FileManager.default.removeItem(at: $0)
+        })
+        model.add([try write("Downloads/plain.epub", "book"), try write("Downloads/one.acsm", "ticket")])
+        try write("Support/Pending/plain.epub.loan.xml", "loan")
+        for book in model.books { model.remove(book) }
+        XCTAssertEqual(model.books.count, 0)
+        XCTAssertEqual(trashed, ["plain.epub"], "A downloaded book goes to the Trash. An .acsm copy does not.")
+        XCTAssertEqual(files("Support/Pending") + files("Support/Queue"), [])
+        XCTAssertEqual(files("Downloads"), ["one.acsm", "plain.epub"], "The files of the user stay")
+        XCTAssertEqual(AppModel(supportDir: support).books.count, 0)
+    }
+
+    func testRemovingASentBookKeepsItOnTheReader() async throws {
+        let model = AppModel(supportDir: support, trash: { XCTFail("Trashed \($0.path)") })
+        model.readerURL = reader
+        model.reader = SupportedDevice.all[0]
+        model.add([try write("Downloads/plain.epub", "book")])
+        try await wait { model.books.first?.state == .onReader && !model.copying }
+        // A new book with the same file name takes the old place in Pending.
+        try write("Support/Pending/plain.epub", "another book")
+        model.remove(try XCTUnwrap(model.books.first))
+        XCTAssertEqual(model.books.count, 0)
+        XCTAssertEqual(files("Reader"), ["plain.epub"])
+        XCTAssertEqual(files("Support/Pending"), ["plain.epub"])
+    }
+
+    func testCanceledDownloadLetsTheNextOneStart() async throws {
+        try register()
+        let model = AppModel(supportDir: support, tool: { name, arguments, stdin in
+            guard arguments.last!.hasSuffix("stalled.acsm") else { return await Self.downloader(name, arguments, stdin) }
+            try? await Task.sleep(nanoseconds: 60_000_000_000)
+            return (15, "")
+        })
+        model.add([try write("Downloads/stalled.acsm", "ticket")])
+        model.add([try write("Downloads/next.acsm", "ticket")])
+        try await wait { model.books.last?.state == .downloading }
+        model.remove(model.books[1])
+        XCTAssertEqual(model.books.count, 2, "A running download must be canceled first")
+        model.cancelDownload()
+        try await wait { model.books.first?.state == .waitingForReader }
+        XCTAssertEqual(model.books.last?.state, .failed("You canceled the download."))
+        XCTAssertEqual(model.books.last?.canRetry, true)
+    }
+
+    func testCancelStopsTheProcess() async throws {
+        let start = Date()
+        let task = Task { await Tool.run(URL(fileURLWithPath: "/bin/sleep"), ["30"]) }
+        try await Task.sleep(nanoseconds: 200_000_000)
+        task.cancel()
+        let result = await task.value
+        XCTAssertNotEqual(result.status, 0)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 5)
+    }
+
+    func testCancelBeforeTheStartDoesNotRunTheProcess() async throws {
+        let marker = root.appendingPathComponent("marker")
+        let task = Task {
+            while !Task.isCancelled { await Task.yield() }
+            return await Tool.run(URL(fileURLWithPath: "/usr/bin/touch"), [marker.path])
+        }
+        task.cancel()
+        let result = await task.value
+        XCTAssertNotEqual(result.status, 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path))
+    }
+}
