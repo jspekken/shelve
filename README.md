@@ -32,6 +32,8 @@ All of this is optional and lives behind the links at the bottom of the window.
 - **Straight from the browser.** In "Settings" you can make Shelve the app that opens `.acsm` files, and you can let it pick up new `.acsm` files from your Downloads folder. Shelve downloads the book immediately, because the link in an `.acsm` file expires. The book then waits until you connect your e-reader, also if you quit Shelve in between. Files that were already in Downloads are left alone.
 - **Clean up.** Shelve can move an `.acsm` file to the Trash after its download.
 - **Automatic eject.** Shelve can eject the e-reader after the last copy. It does not eject while a download runs or after a copy that failed.
+- **Books on the e-reader.** The "Books" link shows which books Shelve copied to the connected e-reader, and the window shows the free space. You can remove a library loan from the e-reader after its end date. Shelve never removes a file that it did not copy itself. Books from Shelve 0.3.0 and earlier do not show in this list.
+- **Send again.** The "Sent books" link shows the copies on your Mac. You can send a bought book again, for example to a new e-reader. A library loan needs a new `.acsm` file.
 - **Library loans.** When you have borrowed books, a "Loans" link shows when each loan ends and lets you return a book early. Shelve only knows the loans that it downloaded itself.
 - **Authorize a new e-reader.** If the connected e-reader has no Adobe authorization and shows its `.adobe-digital-editions` folder, Shelve offers to authorize it for your Adobe ID. It never replaces an authorization that is already on the device. This is experimental: it is built after the same function in the [ACSM plugin for Calibre](https://github.com/Leseratte10/acsm-calibre-plugin), and it has not been tested against a real device yet.
 
@@ -112,7 +114,8 @@ What it stores, all under `~/Library/Application Support/Shelve`:
 | `adept/ReaderBackups/` | The `activation.xml` of each e-reader as it was before Shelve changed it for the first time. It contains Adobe credentials. |
 | `SavedLoans/` | Loan records that Shelve keeps after "Remove registration…", for each Adobe ID |
 | `Pending/` | Books waiting for transfer and their associated signed loan data |
-| `Sent/` | A copy of each book that was put on the e-reader. "Settings" shows the size and can move the copies to the Trash. |
+| `Sent/` | A copy of each book that was put on the e-reader. The "Sent books" link shows the size and can move the copies to the Trash. |
+| `SentBooks.json` | The titles, e-readers and loan end dates of the books that Shelve copied |
 
 Your Adobe password is passed to `adept_activate` through stdin and is not stored.
 
@@ -178,6 +181,7 @@ Test the entry with a real device and open a pull request that says which model 
 Sources/Shelve/ShelveApp.swift   Window, views, and the plug animation
 Sources/Shelve/AppModel.swift    Registration, download queue, device detection, copy
 Sources/Shelve/BookTransfer.swift  Stages books and copies them to the reader
+Sources/Shelve/SentBooks.swift   Remembers which books are on which e-reader
 Sources/Shelve/LoanSync.swift    Merges signed loan data into a matching reader
 tools/loan-export.patch          Extends the downloader in the build directory
 tools/loan_export.h              Extracts the signed loan data

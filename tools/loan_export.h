@@ -18,5 +18,10 @@ inline bool exportLoan(const pugi::xml_document& reply, pugi::xml_document& outp
     data.append_attribute("xmlns") = "http://ns.adobe.com/adept";
     data.append_copy(license.child("licenseURL"));
     data.append_copy(token);
+    // For the app only: which loan this is and when it ends. LoanSync ignores these.
+    if (auto id = result.child("fulfillment")) data.append_copy(id);
+    auto until = license.select_node("permissions/display/until").node();
+    if (!until) until = license.select_node("permissions/play/until").node();
+    if (until) data.append_copy(until);
     return true;
 }

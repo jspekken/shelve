@@ -123,3 +123,126 @@ final class AutoEjectTests: ReaderTestCase {
         XCTAssertEqual(files("Reader"), ["a.epub", "one.epub"])
     }
 }
+
+final class SentBookTests: ReaderTestCase {
+    let ns = "http://ns.adobe.com/adept"
+    let past = "2026-01-01T10:00:00Z"
+    let future = "2099-01-01T10:00:00Z"
+    /// The first 16 characters of the SHA-1 of "urn:uuid:abc", as libgourou names the loan file.
+    let loanID = "8f7785b93990c569"
+
+    /// Puts a borrowed book in Pending that is ready to go to the e-reader.
+    func borrow(_ name: String, until: String) throws {
+        let credentials = "<activationInfo xmlns=\"\(ns)\"><credentials><user>\(user)</user></credentials>"
+        try write("Support/adept/activation.xml", credentials + """
+        <licenseServices><licenseServiceInfo><licenseURL>service</licenseURL><certificate>cert</certificate></licenseServiceInfo></licenseServices></activationInfo>
+        """)
+        try write("Reader/.adobe-digital-editions/activation.xml",
+                  credentials + "<activationToken><user>\(user)</user></activationToken></activationInfo>")
+        try write("Support/Pending/\(name)", "borrowed")
+        try write("Support/Pending/\(name).loan.xml", """
+        <loanData xmlns="\(ns)"><licenseURL>service</licenseURL><loanToken><time>2026-01-01T09:00:00Z</time><user>\(user)</user>\
+        <operatorURL>library</operatorURL><signature>c2ln</signature></loanToken>\
+        <fulfillment>urn:uuid:abc</fulfillment><until>\(until)</until></loanData>
+        """)
+    }
+
+    func copied(_ model: AppModel) async throws {
+        try await wait { !model.copying && !model.books.contains { $0.state == .waitingForReader } }
+        XCTAssertFalse(model.books.contains { if case .failed = $0.state { return true } else { return false } }, "\(model.books)")
+    }
+
+    func testShowsTheBooksOnTheConnectedReaderAfterARestart() async throws {
+        let first = makeModel()
+        first.add([try write("a.epub", "a"), try write("b.epub", "b")])
+        try await copied(first)
+        XCTAssertEqual(first.readerBooks.map(\.title).sorted(), ["a", "b"])
+        XCTAssertNotNil(first.freeSpace)
+
+        try FileManager.default.removeItem(at: reader.appendingPathComponent("b.epub"))
+        let second = makeModel()
+        XCTAssertEqual(second.readerBooks.map(\.title), ["a"], "A book that is gone from the e-reader does not show")
+
+        services.volumeID = { _ in "another-kobo" }
+        XCTAssertEqual(makeModel().readerBooks, [])
+    }
+
+    func testOnlyAnEndedLoanCanBeRemoved() async throws {
+        try borrow("old.epub", until: past)
+        try write("Support/Pending/bought.epub", "bought")
+        let model = makeModel()
+        try await copied(model)
+        let old = try XCTUnwrap(model.readerBooks.first { $0.title == "old" })
+        let bought = try XCTUnwrap(model.readerBooks.first { $0.title == "bought" })
+        XCTAssertTrue(old.hasEnded())
+        XCTAssertFalse(bought.hasEnded())
+        model.removeEndedLoan(bought)
+        XCTAssertEqual(files("Reader"), ["bought.epub", "old.epub"])
+        model.removeEndedLoan(old)
+        XCTAssertEqual(files("Reader"), ["bought.epub"])
+        XCTAssertEqual(model.readerBooks.map(\.title), ["bought"])
+        XCTAssertNil(model.readerBooksError)
+    }
+
+    func testCurrentLoanCannotBeRemoved() async throws {
+        try borrow("new.epub", until: future)
+        let model = makeModel()
+        try await copied(model)
+        model.removeEndedLoan(try XCTUnwrap(model.readerBooks.first))
+        XCTAssertEqual(files("Reader"), ["new.epub"])
+    }
+
+    func testAChangedFileOnTheReaderIsNotRemoved() async throws {
+        try borrow("old.epub", until: past)
+        let model = makeModel()
+        try await copied(model)
+        try write("Reader/old.epub", "another book with this name")
+        model.removeEndedLoan(try XCTUnwrap(model.readerBooks.first))
+        XCTAssertEqual(files("Reader"), ["old.epub"])
+        XCTAssertNotNil(model.readerBooksError)
+    }
+
+    func testReturnedLoanCountsAsEnded() async throws {
+        try borrow("new.epub", until: future)
+        try write("Support/adept/loans/\(loanID).xml",
+                  "<loanToken><id>urn:uuid:abc</id><name>new</name><validity>\(future)</validity></loanToken>")
+        services.tool = { _, _, _ in (0, "Loan successfully returned") }
+        let model = makeModel()
+        try await copied(model)
+        XCTAssertEqual(model.readerBooks.first?.hasEnded(), false)
+        model.returnLoan(try XCTUnwrap(model.loans.first))
+        try await wait { model.returningLoan == nil }
+        XCTAssertEqual(model.readerBooks.first?.hasEnded(), true)
+    }
+
+    func testSendAgainToAnotherReader() async throws {
+        let first = makeModel()
+        first.add([try write("a.epub", "a")])
+        try await copied(first)
+        first.refreshSent()
+        XCTAssertEqual(first.sentCopies.first?.onReader, true)
+
+        try FileManager.default.removeItem(at: reader.appendingPathComponent("a.epub"))
+        services.volumeID = { _ in "new-kobo" }
+        let second = makeModel()
+        second.refreshSent()
+        let copy = try XCTUnwrap(second.sentCopies.first)
+        XCTAssertFalse(copy.onReader)
+        second.sendAgain(copy)
+        try await copied(second)
+        XCTAssertEqual(files("Reader"), ["a.epub"])
+        XCTAssertEqual(files("Support/Sent"), ["a.epub"], "The copy on the Mac must not get a double")
+        XCTAssertEqual(second.sentCopies.first?.onReader, true)
+    }
+
+    func testLoanCannotBeSentAgain() async throws {
+        try borrow("old.epub", until: past)
+        let model = makeModel()
+        try await copied(model)
+        model.refreshSent()
+        let copy = try XCTUnwrap(model.sentCopies.first)
+        XCTAssertTrue(copy.isLoan)
+        model.sendAgain(copy)
+        XCTAssertEqual(files("Support/Pending"), [])
+    }
+}

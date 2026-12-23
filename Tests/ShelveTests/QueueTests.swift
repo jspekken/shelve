@@ -255,9 +255,10 @@ extension QueueTests {
         try write("Support/Sent/.DS_Store", "hidden")
         let model = AppModel(supportDir: support, trash: { try FileManager.default.removeItem(at: $0) })
         model.refreshSent()
-        XCTAssertEqual(model.sentCopies, SentCopies(count: 2, bytes: 8))
+        XCTAssertEqual(model.sentCopies.map(\.title), ["a", "b"])
+        XCTAssertEqual(model.sentCopies.map(\.bytes), [5, 3])
         model.trashSent()
-        XCTAssertEqual(model.sentCopies, SentCopies(count: 0, bytes: 0))
+        XCTAssertEqual(model.sentCopies.count, 0)
         XCTAssertEqual(files("Support/Sent"), [".DS_Store"])
     }
 }

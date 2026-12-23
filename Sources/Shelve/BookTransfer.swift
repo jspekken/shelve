@@ -34,7 +34,15 @@ enum BookTransfer {
         return target
     }
 
-    static func send(_ file: URL, to volume: URL, reader: SupportedDevice, adept: URL, sent: URL) throws {
+    struct Receipt {
+        let destination: URL
+        let copy: URL
+        let isLoan: Bool
+        let loan: LoanInfo?
+    }
+
+    @discardableResult
+    static func send(_ file: URL, to volume: URL, reader: SupportedDevice, adept: URL, sent: URL) throws -> Receipt {
         let fm = FileManager.default
         let folder = reader.bookFolders
             .map { volume.appendingPathComponent($0, isDirectory: true) }
@@ -50,7 +58,16 @@ enum BookTransfer {
         }
         let destination = available(folder.appendingPathComponent(file.lastPathComponent))
         try fm.moveItem(at: staging, to: destination)
-        try fm.moveItem(at: file, to: available(sent.appendingPathComponent(file.lastPathComponent)))
+        // A book that the user sends again already has a copy in the Sent folder.
+        var copy = sent.appendingPathComponent(file.lastPathComponent)
+        if fm.contentsEqual(atPath: file.path, andPath: copy.path) {
+            try fm.removeItem(at: file)
+        } else {
+            copy = available(copy)
+            try fm.moveItem(at: file, to: copy)
+        }
+        let loan = hasLoan ? LoanInfo(record: record) : nil
         if hasLoan { try? fm.removeItem(at: record) }
+        return Receipt(destination: destination, copy: copy, isLoan: hasLoan, loan: loan)
     }
 }

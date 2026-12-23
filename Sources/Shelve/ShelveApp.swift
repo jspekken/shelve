@@ -56,6 +56,7 @@ struct ContentView: View {
 private struct ReaderBar: View {
     @EnvironmentObject private var model: AppModel
     @State private var confirmAuthorize = false
+    @State private var showBooks = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -65,7 +66,18 @@ private struct ReaderBar: View {
                     .frame(width: 9, height: 9)
                 Text("\(model.reader?.name ?? "E-reader") connected")
                     .font(.headline)
+                if let space = model.freeSpace {
+                    Text("\(Int64(space).formatted(.byteCount(style: .file))) free")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
                 Spacer()
+                if !model.readerBooks.isEmpty {
+                    Button("Books (\(model.readerBooks.count))") { showBooks = true }
+                        .buttonStyle(.link)
+                        .help("The books that Shelve copied to this e-reader")
+                        .popover(isPresented: $showBooks, arrowEdge: .bottom) { ReaderBookList() }
+                }
                 if model.readerURL != nil {
                     Button(model.copying ? "Copying…" : "Eject") { model.eject() }
                         .disabled(model.copying || model.authorizingReader)
@@ -105,12 +117,67 @@ private struct ReaderBar: View {
     }
 }
 
+private struct ReaderBookList: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Copied by Shelve to this e-reader")
+                .font(.headline)
+            LongList(count: model.readerBooks.count) {
+                ForEach(model.readerBooks.reversed()) { book in
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(book.title).lineLimit(1).truncationMode(.middle)
+                            if let ends = book.ends {
+                                Text(book.hasEnded() ? "The loan ended" : "Ends \(ends.formatted(date: .abbreviated, time: .shortened))")
+                                    .font(.caption)
+                                    .foregroundStyle(book.hasEnded() ? .orange : .secondary)
+                            }
+                        }
+                        Spacer(minLength: 0)
+                        if book.isLoan, book.hasEnded() {
+                            Button("Remove") { model.removeEndedLoan(book) }
+                                .disabled(model.copying)
+                                .help("Delete this book from the e-reader")
+                        }
+                    }
+                }
+            }
+            if let error = model.readerBooksError {
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(16)
+        .frame(width: 330, alignment: .leading)
+    }
+}
+
+/// Rows that scroll only when there are many.
+private struct LongList<Rows: View>: View {
+    let count: Int
+    @ViewBuilder let rows: Rows
+
+    var body: some View {
+        if count > 8 {
+            ScrollView { VStack(alignment: .leading, spacing: 10) { rows } }
+                .frame(height: 320)
+        } else {
+            VStack(alignment: .leading, spacing: 10) { rows }
+        }
+    }
+}
+
 // MARK: Footer
 
 private struct Footer: View {
     @EnvironmentObject private var model: AppModel
     @State private var showDevices = false
     @State private var showLoans = false
+    @State private var showSent = false
     @State private var showSettings = false
     @State private var confirmRemove = false
 
@@ -119,6 +186,11 @@ private struct Footer: View {
             Button("Supported devices") { showDevices = true }
                 .popover(isPresented: $showDevices, arrowEdge: .top) { SupportedDevicesList() }
             Spacer()
+            if !model.sentCopies.isEmpty {
+                Button("Sent books (\(model.sentCopies.count))") { showSent = true }
+                    .popover(isPresented: $showSent, arrowEdge: .top) { SentList() }
+                Spacer()
+            }
             if !model.loans.isEmpty {
                 Button("Loans (\(model.loans.count))") { showLoans = true }
                     .popover(isPresented: $showLoans, arrowEdge: .top) { LoanList() }
@@ -162,14 +234,6 @@ private struct SettingsList: View {
             } else {
                 Button("Open .acsm files with Shelve") { model.makeDefaultACSMApp() }
             }
-            if model.sentCopies.count > 0 {
-                Divider()
-                Text("Copies of sent books on this Mac: \(model.sentCopies.count) (\(model.sentCopies.bytes.formatted(.byteCount(style: .file))))")
-                HStack {
-                    Button("Show in Finder") { model.showSent() }
-                    Button("Move to Trash") { model.trashSent() }
-                }
-            }
             if model.signedIn {
                 Divider()
                 Button("Remove registration…", action: removeRegistration)
@@ -179,10 +243,52 @@ private struct SettingsList: View {
         .toggleStyle(.checkbox)
         .padding(16)
         .frame(width: 330, alignment: .leading)
-        .onAppear {
-            model.refreshDefaultApp()
-            model.refreshSent()
+        .onAppear { model.refreshDefaultApp() }
+    }
+}
+
+private struct SentList: View {
+    @EnvironmentObject private var model: AppModel
+
+    private var size: String {
+        Int64(model.sentCopies.map(\.bytes).reduce(0, +)).formatted(.byteCount(style: .file))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Copies of sent books on this Mac")
+                .font(.headline)
+            LongList(count: model.sentCopies.count) {
+                ForEach(model.sentCopies) { copy in
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(copy.title).lineLimit(1).truncationMode(.middle)
+                            if copy.isLoan {
+                                Text("Library loan. Open a new .acsm file to send it again.")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        Spacer(minLength: 0)
+                        if copy.onReader {
+                            Text("On the e-reader").font(.caption).foregroundStyle(.secondary)
+                        } else if !copy.isLoan {
+                            Button("Send again") { model.sendAgain(copy) }
+                        }
+                    }
+                }
+            }
+            Divider()
+            HStack {
+                Text(size).foregroundStyle(.secondary)
+                Spacer()
+                Button("Show in Finder") { model.showSent() }
+                Button("Move all to Trash") { model.trashSent() }
+            }
         }
+        .padding(16)
+        .frame(width: 360, alignment: .leading)
+        .onAppear { model.refreshSent() }
     }
 }
 

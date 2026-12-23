@@ -35,12 +35,6 @@ struct Loan: Identifiable {
     let returnBy: Date?
 }
 
-/// The copies of sent books that the app keeps on this Mac.
-struct SentCopies: Equatable {
-    var count = 0
-    var bytes: Int64 = 0
-}
-
 /// An e-reader family that the app can find and fill.
 struct SupportedDevice: Identifiable {
     let name: String
@@ -105,7 +99,12 @@ final class AppModel: ObservableObject {
     @Published private(set) var loans: [Loan] = []
     @Published private(set) var returningLoan: String?
     @Published var loanError: String?
-    @Published private(set) var sentCopies = SentCopies()
+    @Published private(set) var sentCopies: [SentCopy] = []
+    /// The books that this app copied to the connected e-reader and that are still there.
+    @Published private(set) var readerBooks: [SentBook] = []
+    @Published private(set) var readerBooksError: String?
+    /// The free space on the connected e-reader, in bytes.
+    @Published private(set) var freeSpace: Int?
 
     /// True if the connected e-reader has no Adobe authorization and the app can add one.
     @Published private(set) var canAuthorizeReader = false
@@ -132,6 +131,10 @@ final class AppModel: ObservableObject {
 
     private let fileManager = FileManager.default
     private let services: Services
+    private let sentStore: SentBookStore
+    private var sentBooks: [SentBook] = [] {
+        didSet { sentStore.save(sentBooks) }
+    }
     @Published private var downloading = false
     private var downloadTask: Task<Void, Never>?
     private var watchSource: DispatchSourceFileSystemObject?
@@ -156,6 +159,8 @@ final class AppModel: ObservableObject {
     init(supportDir: URL, services: Services = Services()) {
         self.supportDir = supportDir
         self.services = services
+        sentStore = SentBookStore(file: supportDir.appendingPathComponent("SentBooks.json"))
+        sentBooks = sentStore.load()
         for dir in [supportDir, queueDir, pendingDir, sentDir] {
             try? fileManager.createDirectory(at: dir, withIntermediateDirectories: true)
         }
@@ -589,6 +594,15 @@ final class AppModel: ObservableObject {
             let result = await services.tool("adept_loan_mgt", ["-D", adeptDir.path, "-r", loan.id], nil)
             if result.status != 0 || !result.output.contains("successfully returned") {
                 loanError = Tool.friendlyError(result.output)
+            } else {
+                // The copy on the e-reader does not open after an early return.
+                let now = Date()
+                sentBooks = sentBooks.map { book in
+                    var book = book
+                    if book.loan == loan.id, !book.hasEnded(now) { book.ends = now }
+                    return book
+                }
+                refreshReaderBooks()
             }
             returningLoan = nil
             reloadLoans()
@@ -597,15 +611,22 @@ final class AppModel: ObservableObject {
 
     // MARK: Copies of sent books
 
-    private var sentFiles: [URL] {
-        (try? fileManager.contentsOfDirectory(at: sentDir, includingPropertiesForKeys: [.fileSizeKey],
-                                              options: .skipsHiddenFiles)) ?? []
+    func refreshSent() {
+        let files = (try? fileManager.contentsOfDirectory(at: sentDir, includingPropertiesForKeys: [.fileSizeKey],
+                                                          options: .skipsHiddenFiles)) ?? []
+        sentCopies = files.map { file in
+            let name = file.lastPathComponent
+            return SentCopy(url: file, bytes: (try? file.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0,
+                            isLoan: sentBooks.last { $0.copy == name }?.isLoan ?? false,
+                            onReader: readerBooks.contains { $0.copy == name })
+        }
+        .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
     }
 
-    func refreshSent() {
-        let files = sentFiles
-        let sizes = files.map { (try? $0.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0 }
-        sentCopies = SentCopies(count: files.count, bytes: Int64(sizes.reduce(0, +)))
+    /// Copies a book from the Sent folder to the e-reader, now or when one connects.
+    func sendAgain(_ copy: SentCopy) {
+        guard !copy.isLoan, !copy.onReader else { return }
+        add([copy.url])
     }
 
     func showSent() {
@@ -614,8 +635,58 @@ final class AppModel: ObservableObject {
 
     /// Moves the copies on this Mac to the Trash. The books on the e-reader stay.
     func trashSent() {
-        for file in sentFiles { try? services.trash(file) }
+        for copy in sentCopies { try? services.trash(copy.url) }
         refreshSent()
+    }
+
+    // MARK: Books on the e-reader
+
+    private func refreshReaderBooks() {
+        // Make a new URL, because a URL keeps old values for the free space.
+        let volume = readerURL.map { URL(fileURLWithPath: $0.path, isDirectory: true) }
+        let reader = volume.flatMap(services.volumeID)
+        freeSpace = volume.flatMap { (try? $0.resourceValues(forKeys: [.volumeAvailableCapacityKey]))?.volumeAvailableCapacity }
+        readerBooks = sentBooks.filter { book in
+            guard let volume, book.reader == reader else { return false }
+            return fileManager.fileExists(atPath: volume.appendingPathComponent(book.path).path)
+        }
+        refreshSent()
+    }
+
+    private func remember(_ receipt: BookTransfer.Receipt, title: String, on volume: URL) {
+        guard let reader = services.volumeID(volume),
+              receipt.destination.path.hasPrefix(volume.path + "/"),
+              let size = Self.plainFileSize(receipt.destination) else { return }
+        let path = String(receipt.destination.path.dropFirst(volume.path.count + 1))
+        // The new book can have the path of a book that the user removed.
+        sentBooks.removeAll { $0.reader == reader && $0.path == path }
+        sentBooks.append(SentBook(title: title, reader: reader, path: path, size: size, copy: receipt.copy.lastPathComponent,
+                                  isLoan: receipt.isLoan, loan: receipt.loan?.id, ends: receipt.loan?.ends))
+    }
+
+    /// The size of a normal file. Nil for a folder, a link or a missing file.
+    private static func plainFileSize(_ url: URL) -> Int? {
+        let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
+        guard attributes?[.type] as? FileAttributeType == .typeRegular else { return nil }
+        return (attributes?[.size] as? NSNumber)?.intValue
+    }
+
+    /// Deletes a loan from the e-reader after its end date. The app removes only
+    /// a file that it copied itself and that did not change since then.
+    func removeEndedLoan(_ book: SentBook) {
+        readerBooksError = nil
+        guard let readerURL, !copying, book.isLoan, book.hasEnded(), readerBooks.contains(book) else { return }
+        let file = readerURL.appendingPathComponent(book.path)
+        if Self.plainFileSize(file) == book.size {
+            do {
+                try fileManager.removeItem(at: file)
+            } catch {
+                readerBooksError = error.localizedDescription
+            }
+        } else {
+            readerBooksError = "The file \"\(book.path)\" on the e-reader changed. Shelve did not remove it."
+        }
+        refreshReaderBooks()
     }
 
     // MARK: E-reader
@@ -633,6 +704,8 @@ final class AppModel: ObservableObject {
         readerURL = found?.url
         reader = found?.device
         if readerURL == nil { ejectError = nil } else { canDisconnect = false }
+        readerBooksError = nil
+        refreshReaderBooks()
         checkReaderAuthorization()
         copyToReader()
     }
@@ -695,9 +768,10 @@ final class AppModel: ObservableObject {
                 copyingBook = book.id
                 defer { copyingBook = nil }
                 do {
-                    try await Task.detached {
+                    let receipt = try await Task.detached {
                         try BookTransfer.send(file, to: volume, reader: device, adept: adept, sent: sent)
                     }.value
+                    remember(receipt, title: book.title, on: volume)
                     setState(.onReader, for: book.id)
                     // Another book can use this place in the Pending folder now.
                     if let index = books.firstIndex(where: { $0.id == book.id }) { books[index].file = nil }
@@ -706,6 +780,7 @@ final class AppModel: ObservableObject {
                 }
             }
             copying = false
+            refreshReaderBooks()
             ejectIfDone()
         }
     }
