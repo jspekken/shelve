@@ -27,7 +27,7 @@ An `.acsm` file is not a book. It is a small ticket from the shop or library tha
 
 All of this is optional and lives behind the links at the bottom of the window.
 
-- **Straight from the browser.** In "Settings" you can make Shelve the app that opens `.acsm` files, and you can let it pick up new `.acsm` files from your Downloads folder. A file that arrives while no e-reader is connected waits until you connect one. Files that were already in Downloads are left alone.
+- **Straight from the browser.** In "Settings" you can make Shelve the app that opens `.acsm` files, and you can let it pick up new `.acsm` files from your Downloads folder. Shelve downloads the book immediately, because the link in an `.acsm` file expires. The book then waits until you connect your e-reader, also if you quit Shelve in between. Files that were already in Downloads are left alone.
 - **Clean up.** Shelve can move an `.acsm` file to the Trash after its download.
 - **Library loans.** When you have borrowed books, a "Loans" link shows when each loan ends and lets you return a book early. Shelve only knows the loans that it downloaded itself.
 - **Authorize a new e-reader.** If the connected e-reader has no Adobe authorization and shows its `.adobe-digital-editions` folder, Shelve offers to authorize it for your Adobe ID. It never replaces an authorization that is already on the device. This is experimental: it is built after the same function in the [ACSM plugin for Calibre](https://github.com/Leseratte10/acsm-calibre-plugin), and it has not been tested against a real device yet.
@@ -105,6 +105,7 @@ What it stores, all under `~/Library/Application Support/Shelve`:
 | --- | --- |
 | `adept/` | Your Adobe registration: `activation.xml`, `device.xml`, `devicesalt`. Readable only by your user account. Treat this folder like a password. |
 | `adept/loans/`, `adept/LoanTokens/` | Loan return records and the latest signed loan data for each provider |
+| `Queue/` | Copies of `.acsm` files that Shelve did not download yet |
 | `Pending/` | Books waiting for transfer and their associated signed loan data |
 | `Sent/` | A copy of each book that was put on the e-reader |
 

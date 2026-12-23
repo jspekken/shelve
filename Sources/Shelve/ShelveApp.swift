@@ -33,8 +33,10 @@ struct ContentView: View {
             if !model.signedIn {
                 SignInForm()
             } else if model.readerURL == nil {
-                // No e-reader: only the prompt. No status line, no drop zone, no book list.
+                // No e-reader: no status line and no drop zone. The list shows only
+                // when there are books, because downloads do not wait for the e-reader.
                 ConnectPrompt()
+                if !model.books.isEmpty { BookList() }
             } else {
                 ReaderBar()
                 DropZone()
@@ -241,21 +243,12 @@ private struct SupportedDevicesList: View {
 // MARK: E-reader not connected
 
 private struct ConnectPrompt: View {
-    @EnvironmentObject private var model: AppModel
-
     var body: some View {
         VStack(spacing: 18) {
             PlugAnimation()
             Text("Connect your e-reader to add books")
                 .font(.title3)
                 .foregroundStyle(.secondary)
-            if !model.waitingFiles.isEmpty {
-                Text(model.waitingFiles.count == 1
-                     ? "1 book waits for your e-reader"
-                     : "\(model.waitingFiles.count) books wait for your e-reader")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -432,7 +425,7 @@ private struct BookRow: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
-            if isFailure, book.file != nil {
+            if book.canRetry {
                 Button("Retry") { model.retry(book) }
             }
         }
@@ -463,7 +456,7 @@ private struct BookRow: View {
         switch book.state {
         case .queued: return "In the queue"
         case .downloading: return "Downloading…"
-        case .waitingForReader: return "Waiting to copy…"
+        case .waitingForReader: return model.readerURL == nil ? "Waits for your e-reader" : "Waiting to copy…"
         case .onReader: return "On the e-reader"
         case .failed(let message): return message
         }

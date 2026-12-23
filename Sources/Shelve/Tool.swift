@@ -2,6 +2,9 @@ import Foundation
 
 /// Runs the bundled libgourou command-line tools.
 enum Tool {
+    /// The type of `run`. Tests use a stand-in for the bundled tools.
+    typealias Runner = @Sendable (_ name: String, _ arguments: [String], _ stdin: String?) async -> (status: Int32, output: String)
+
     static func url(_ name: String) -> URL {
         Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/\(name)")
     }
@@ -37,6 +40,12 @@ enum Tool {
                 continuation.resume(returning: (process.terminationStatus, String(decoding: data, as: UTF8.self)))
             }
         }
+    }
+
+    /// True if the same .acsm file can never work in a later try.
+    static func isPermanent(_ output: String) -> Bool {
+        ["E_LIC_ALREADY_FULFILLED_BY_ANOTHER_USER", "E_ADEPT_REQUEST_EXPIRED", "E_LIC_ALREADY_RETURNED"]
+            .contains { output.contains($0) }
     }
 
     /// Changes the raw tool output into one short sentence for the user.
