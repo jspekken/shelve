@@ -124,6 +124,12 @@ final class AppModel: ObservableObject {
         didSet { services.defaults.set(autoEject, forKey: "autoEject") }
     }
     @Published private(set) var isDefaultACSMApp = false
+    @Published private(set) var notifications = false
+    @Published private(set) var notificationError: String?
+    @Published private(set) var checkUpdates = false
+    /// A newer version than this one. Nil if there is none or if the option is off.
+    @Published private(set) var newVersion: String?
+    private var lastError: ErrorNote?
 
     /// The file types that the app accepts.
     static let bookExtensions = ["acsm", "epub", "pdf"]
@@ -188,14 +194,111 @@ final class AppModel: ObservableObject {
                 Task { @MainActor in self?.refreshReader() }
             }
         }
+        loadSettings()
         refreshReader()
         refreshDefaultApp()
-        trashACSM = services.defaults.bool(forKey: "trashACSM")
-        autoEject = services.defaults.bool(forKey: "autoEject")
         watchDownloads = services.defaults.bool(forKey: "watchDownloads")
         // A property observer does not run in init.
         if watchDownloads { startWatching() }
         pump()
+        Task { await checkForUpdate() }
+    }
+
+    func loadSettings() {
+        trashACSM = services.defaults.bool(forKey: "trashACSM")
+        autoEject = services.defaults.bool(forKey: "autoEject")
+        notifications = services.defaults.bool(forKey: "notifications")
+        checkUpdates = services.defaults.bool(forKey: "checkUpdates")
+        updateReminders()
+        showNewVersion()
+    }
+
+    // MARK: Notifications
+
+    func setNotifications(_ on: Bool) async {
+        notificationError = nil
+        if on, await !services.askToNotify() {
+            notificationError = "macOS does not allow notifications from Shelve. Change this in System Settings, \"Notifications\"."
+            return
+        }
+        notifications = on
+        services.defaults.set(on, forKey: "notifications")
+        if on { updateReminders() } else { services.remind([]) }
+    }
+
+    private func notify(_ title: String, _ body: String) {
+        if notifications { services.notify(Notice(title: title, body: body)) }
+    }
+
+    private func updateReminders() {
+        if notifications { services.remind(Reminder.plan(loans)) }
+    }
+
+    // MARK: New versions
+
+    func setCheckUpdates(_ on: Bool) async {
+        checkUpdates = on
+        services.defaults.set(on, forKey: "checkUpdates")
+        services.defaults.removeObject(forKey: "lastUpdateCheck")
+        showNewVersion()
+        await checkForUpdate()
+    }
+
+    /// Asks GitHub for the newest version, at most one time each day.
+    func checkForUpdate(now: Date = Date()) async {
+        guard checkUpdates else { return }
+        if let last = services.defaults.object(forKey: "lastUpdateCheck") as? Date, now.timeIntervalSince(last) < 86_400 { return }
+        // Without a reply, the app asks again at the next start.
+        guard let latest = try? await services.latestVersion() else { return }
+        services.defaults.set(latest, forKey: "latestVersion")
+        services.defaults.set(now, forKey: "lastUpdateCheck")
+        showNewVersion()
+    }
+
+    private func showNewVersion() {
+        newVersion = nil
+        guard checkUpdates, let mine = services.version.flatMap(AppVersion.init),
+              let latest = services.defaults.string(forKey: "latestVersion").flatMap(AppVersion.init), mine < latest else { return }
+        newVersion = latest.numbers.map(String.init).joined(separator: ".")
+    }
+
+    // MARK: Problem report
+
+    /// Facts for a bug report, without account data, serial number or book titles.
+    func problemReport() -> String {
+        var lines = ["Shelve \(services.version ?? "(development build)"), macOS \(ProcessInfo.processInfo.operatingSystemVersionString)"]
+        if let readerURL, let reader {
+            lines.append("E-reader: \(reader.name)" + (ReaderFacts.kobo(readerURL).map { ", \($0)" } ?? ""))
+            let format = (try? readerURL.resourceValues(forKeys: [.volumeLocalizedFormatDescriptionKey]))?.volumeLocalizedFormatDescription
+            lines.append("File system: \(format ?? "unknown")")
+            lines.append("Adobe authorization on the e-reader: \(ReaderFacts.authorization(readerURL, reader, macUser: macUser))")
+        } else {
+            lines.append("E-reader: not connected")
+        }
+        if let lastError {
+            let codes = lastError.codes.isEmpty ? "" : " [\(lastError.codes.joined(separator: ", "))]"
+            lines.append("Last error: \(lastError.step): \(lastError.message)\(codes)")
+        } else {
+            lines.append("Last error: none")
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    func copyProblemReport() {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(problemReport(), forType: .string)
+    }
+
+    private func note(_ step: String, _ message: String, output: String = "", title: String? = nil) {
+        lastError = ErrorNote(step: step, message: message, output: output, title: title)
+    }
+
+    /// Shows an error for one book, and remembers it for the problem report.
+    private func fail(_ id: UUID, _ step: String, _ message: String, output: String = "") {
+        let title = books.first { $0.id == id }?.title
+        setState(.failed(message), for: id)
+        note(step, message, output: output, title: title)
+        notify("Shelve could not add \"\(title ?? "a book")\"", message)
     }
 
     // MARK: Adobe ID
@@ -214,6 +317,7 @@ final class AppModel: ObservableObject {
             if !ok {
                 try? fileManager.removeItem(at: adeptDir)
                 signInError = Tool.friendlyError(result.output)
+                note("Sign in", Tool.friendlyError(result.output), output: result.output)
             }
             signedIn = ok
             signingIn = false
@@ -323,6 +427,7 @@ final class AppModel: ObservableObject {
             }.value
 
             signInError = error
+            if let error { note("Adobe Digital Editions registration", error) }
             signedIn = error == nil
             signingIn = false
             if signedIn {
@@ -350,6 +455,7 @@ final class AppModel: ObservableObject {
         readerWarning = nil
         canAuthorizeReader = false
         loans = []
+        updateReminders()
     }
 
     /// False while a tool or a copy uses the registration.
@@ -470,7 +576,7 @@ final class AppModel: ObservableObject {
         do {
             try fileManager.createDirectory(at: temp, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         } catch {
-            setState(.failed(error.localizedDescription), for: id)
+            fail(id, "Download", error.localizedDescription)
             return
         }
         defer { try? fileManager.removeItem(at: temp) }
@@ -484,7 +590,11 @@ final class AppModel: ObservableObject {
                 try? fileManager.removeItem(at: acsm)
                 if let index = books.firstIndex(where: { $0.id == id }) { books[index].request = nil }
             }
-            setState(.failed(Task.isCancelled ? "You canceled the download." : Tool.friendlyError(result.output)), for: id)
+            if Task.isCancelled {
+                setState(.failed("You canceled the download."), for: id)
+            } else {
+                fail(id, "Download", Tool.friendlyError(result.output), output: result.output)
+            }
             return
         }
 
@@ -492,7 +602,7 @@ final class AppModel: ObservableObject {
         do {
             target = try BookTransfer.stage(produced, pending: pendingDir, adept: adeptDir)
         } catch {
-            setState(.failed(error.localizedDescription), for: id)
+            fail(id, "Loan data", error.localizedDescription)
             return
         }
 
@@ -505,6 +615,9 @@ final class AppModel: ObservableObject {
         try? fileManager.removeItem(at: acsm)
         if trashACSM, let original {
             try? services.trash(original)
+        }
+        if readerURL == nil {
+            notify("A book is ready", "Connect your e-reader to copy \"\(target.deletingPathExtension().lastPathComponent)\".")
         }
         reloadLoans()
         copyToReader()
@@ -584,6 +697,7 @@ final class AppModel: ObservableObject {
                 return Loan(id: id, title: title, returnBy: returnBy)
             }
             .sorted { ($0.returnBy ?? .distantFuture) < ($1.returnBy ?? .distantFuture) }
+        updateReminders()
     }
 
     func returnLoan(_ loan: Loan) {
@@ -594,6 +708,7 @@ final class AppModel: ObservableObject {
             let result = await services.tool("adept_loan_mgt", ["-D", adeptDir.path, "-r", loan.id], nil)
             if result.status != 0 || !result.output.contains("successfully returned") {
                 loanError = Tool.friendlyError(result.output)
+                note("Loan return", Tool.friendlyError(result.output), output: result.output, title: loan.title)
             } else {
                 // The copy on the e-reader does not open after an early return.
                 let now = Date()
@@ -718,6 +833,7 @@ final class AppModel: ObservableObject {
             try services.eject(readerURL)
         } catch {
             ejectError = "macOS did not eject the e-reader. Do not disconnect it. \(error.localizedDescription)"
+            note("Eject", error.localizedDescription)
         }
         refreshReader()
         canDisconnect = ejectError == nil
@@ -760,6 +876,7 @@ final class AppModel: ObservableObject {
         let sent = sentDir
         let adept = adeptDir
         Task {
+            var copied: [String] = []
             // Read the live queue after each await. A download may have finished
             // while we were copying, or the mounted reader may have changed.
             while let volume = readerURL, let device = reader,
@@ -772,16 +889,21 @@ final class AppModel: ObservableObject {
                         try BookTransfer.send(file, to: volume, reader: device, adept: adept, sent: sent)
                     }.value
                     remember(receipt, title: book.title, on: volume)
+                    copied.append(book.title)
                     setState(.onReader, for: book.id)
                     // Another book can use this place in the Pending folder now.
                     if let index = books.firstIndex(where: { $0.id == book.id }) { books[index].file = nil }
                 } catch {
-                    setState(.failed(error.localizedDescription), for: book.id)
+                    fail(book.id, "Copy", error.localizedDescription)
                 }
             }
             copying = false
             refreshReaderBooks()
             ejectIfDone()
+            if !copied.isEmpty {
+                let what = copied.count == 1 ? copied[0] : "\(copied.count) books"
+                notify("Copied to your e-reader", canDisconnect ? "\(what). You can disconnect the e-reader." : what)
+            }
         }
     }
 
@@ -837,6 +959,7 @@ final class AppModel: ObservableObject {
             checkReaderAuthorization()
             if result.status != 0 {
                 readerWarning = "The authorization failed. " + Tool.friendlyError(result.output)
+                note("E-reader authorization", Tool.friendlyError(result.output), output: result.output)
             }
         }
     }

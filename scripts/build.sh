@@ -83,6 +83,8 @@ cp "$ROOT/Info.plist" "$APP/Contents/Info.plist"
 # Optional overrides, used by the release workflow.
 if [ -n "${VERSION:-}" ]; then
     plutil -replace CFBundleShortVersionString -string "${VERSION%%-*}" "$APP/Contents/Info.plist"
+    # The full version, for the update check and the problem report.
+    plutil -replace ShelveVersion -string "$VERSION" "$APP/Contents/Info.plist"
 fi
 if [ -n "${MIN_MACOS:-}" ]; then
     plutil -replace LSMinimumSystemVersion -string "$MIN_MACOS" "$APP/Contents/Info.plist"

@@ -32,6 +32,8 @@ All of this is optional and lives behind the links at the bottom of the window.
 - **Straight from the browser.** In "Settings" you can make Shelve the app that opens `.acsm` files, and you can let it pick up new `.acsm` files from your Downloads folder. Shelve downloads the book immediately, because the link in an `.acsm` file expires. The book then waits until you connect your e-reader, also if you quit Shelve in between. Files that were already in Downloads are left alone.
 - **Clean up.** Shelve can move an `.acsm` file to the Trash after its download.
 - **Automatic eject.** Shelve can eject the e-reader after the last copy. It does not eject while a download runs or after a copy that failed.
+- **Notifications.** Shelve can tell you when a book is ready, when it is on the e-reader, when something fails, and two days before a loan ends. The loan reminder also shows when Shelve does not run.
+- **New versions.** Shelve can ask GitHub for a new version one time each day. This is off until you turn it on in "Settings".
 - **Books on the e-reader.** The "Books" link shows which books Shelve copied to the connected e-reader, and the window shows the free space. You can remove a library loan from the e-reader after its end date. Shelve never removes a file that it did not copy itself. Books from Shelve 0.3.0 and earlier do not show in this list.
 - **Send again.** The "Sent books" link shows the copies on your Mac. You can send a bought book again, for example to a new e-reader. A library loan needs a new `.acsm` file.
 - **Library loans.** When you have borrowed books, a "Loans" link shows when each loan ends and lets you return a book early. Shelve only knows the loans that it downloaded itself.
@@ -47,7 +49,7 @@ All of this is optional and lives behind the links at the bottom of the window.
 | Sony Reader PRS-T1, T2, T3 | Untested | `Sony_Reader/media/books` | No |
 | PocketBook | Untested. Tap "PC-Link" on the e-reader after you connect it. | `Books` if it exists, else the top folder | Yes |
 
-"Untested" means that the entry comes from documentation and from the device drivers of [Calibre](https://github.com/kovidgoyal/calibre/tree/master/src/calibre/devices), and that nobody ran Shelve with a real device yet. If you have one of these e-readers, please open an issue and say if it worked.
+"Untested" means that the entry comes from documentation and from the device drivers of [Calibre](https://github.com/kovidgoyal/calibre/tree/master/src/calibre/devices), and that nobody ran Shelve with a real device yet. If you have one of these e-readers, please open an issue and say if it worked. "Copy problem report" in "Settings" copies the facts that help: the model, the firmware, the Shelve version and the last error. It leaves out your account data, the serial number and the titles of your books.
 
 The Adobe ID check compares the Adobe ID of your Mac with the one on the e-reader and warns you if they differ. It needs the file `.adobe-digital-editions/activation.xml` on the device. Sony readers do not show that file ([source](https://github.com/Leseratte10/acsm-calibre-plugin#authorizing-ereaders)), and for the older Tolino models the location is unknown.
 
@@ -102,7 +104,7 @@ Adobe needs to know the computer that downloads a book. Shelve offers two ways t
 
 ## Privacy and security
 
-Shelve has no analytics and no server of its own. It talks only to Adobe's activation server and to the content server named in the `.acsm` file.
+Shelve has no analytics and no server of its own. It talks only to Adobe's activation server and to the content server named in the `.acsm` file. If you turn on the check for new versions, it also asks `api.github.com` for the newest release, at most one time each day. That request contains no data about you or your books.
 
 What it stores, all under `~/Library/Application Support/Shelve`:
 
@@ -181,6 +183,9 @@ Test the entry with a real device and open a pull request that says which model 
 Sources/Shelve/ShelveApp.swift   Window, views, and the plug animation
 Sources/Shelve/AppModel.swift    Registration, download queue, device detection, copy
 Sources/Shelve/BookTransfer.swift  Stages books and copies them to the reader
+Sources/Shelve/Notices.swift     Notifications and loan reminders
+Sources/Shelve/Updates.swift     Asks GitHub for a new version
+Sources/Shelve/ProblemReport.swift  Facts for a bug report, without account data
 Sources/Shelve/SentBooks.swift   Remembers which books are on which e-reader
 Sources/Shelve/LoanSync.swift    Merges signed loan data into a matching reader
 tools/loan-export.patch          Extends the downloader in the build directory

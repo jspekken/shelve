@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
+import UserNotifications
 
 @main
 struct ShelveApp: App {
@@ -16,7 +17,17 @@ struct ShelveApp: App {
     }
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        UNUserNotificationCenter.current().delegate = self
+    }
+
+    /// The window already shows downloads and copies. A loan reminder must also show while the app is active.
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async
+        -> UNNotificationPresentationOptions {
+        notification.request.identifier.hasPrefix(Reminder.idPrefix) ? [.banner, .list] : []
+    }
+
     /// Finder calls this when the user opens an .acsm file with the app.
     func application(_ application: NSApplication, open urls: [URL]) {
         Task { @MainActor in AppModel.shared.add(urls) }
@@ -43,6 +54,10 @@ struct ContentView: View {
                 BookList()
             }
             Spacer(minLength: 0)
+            if let version = model.newVersion {
+                Link("Shelve \(version) is available", destination: Updates.page)
+                    .font(.callout)
+            }
             Footer()
         }
         .padding(20)
@@ -220,6 +235,12 @@ private struct Footer: View {
 private struct SettingsList: View {
     @EnvironmentObject private var model: AppModel
     let removeRegistration: () -> Void
+    @State private var reportCopied = false
+
+    /// A setting that needs an action, such as a question to the user.
+    private func option(_ value: Bool, _ set: @escaping (Bool) async -> Void) -> Binding<Bool> {
+        Binding(get: { value }, set: { new in Task { await set(new) } })
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -228,11 +249,30 @@ private struct SettingsList: View {
             Toggle("Add new .acsm files from the Downloads folder", isOn: $model.watchDownloads)
             Toggle("Move an .acsm file to the Trash after its download", isOn: $model.trashACSM)
             Toggle("Eject the e-reader after the last copy", isOn: $model.autoEject)
+            Toggle("Show notifications for books and for loans that end soon",
+                   isOn: option(model.notifications, model.setNotifications))
+            if let error = model.notificationError {
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Toggle("Ask GitHub for a new version one time each day",
+                   isOn: option(model.checkUpdates, model.setCheckUpdates))
             if model.isDefaultACSMApp {
                 Label("Shelve opens .acsm files", systemImage: "checkmark.circle")
                     .foregroundStyle(.secondary)
             } else {
                 Button("Open .acsm files with Shelve") { model.makeDefaultACSMApp() }
+            }
+            Divider()
+            HStack {
+                Button(reportCopied ? "Report copied" : "Copy problem report") {
+                    model.copyProblemReport()
+                    reportCopied = true
+                }
+                .help("Copies facts about Shelve and the e-reader, without account data or book titles")
+                Link("Report a problem", destination: Updates.issues)
             }
             if model.signedIn {
                 Divider()

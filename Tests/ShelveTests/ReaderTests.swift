@@ -60,6 +60,7 @@ class ReaderTestCase: XCTestCase {
 
     func makeModel() -> AppModel {
         let model = AppModel(supportDir: support, services: services)
+        model.loadSettings()
         model.refreshReader()
         return model
     }
@@ -244,5 +245,191 @@ final class SentBookTests: ReaderTestCase {
         XCTAssertTrue(copy.isLoan)
         model.sendAgain(copy)
         XCTAssertEqual(files("Support/Pending"), [])
+    }
+}
+
+final class NoticeTests: ReaderTestCase {
+    var notices: [Notice] = []
+    var reminders: [[Reminder]] = []
+
+    override func setUp() async throws {
+        try await super.setUp()
+        services.notify = { [unowned self] in notices.append($0) }
+        services.remind = { [unowned self] in reminders.append($0) }
+        services.askToNotify = { true }
+        try write("Support/adept/activation.xml", "<activationInfo><user>\(user)</user></activationInfo>")
+    }
+
+    func testTellsAboutADownloadAndACopy() async throws {
+        connected = false
+        let model = makeModel()
+        await model.setNotifications(true)
+        model.add([try write("one.acsm", "ticket")])
+        try await wait { self.notices.count == 1 }
+        XCTAssertEqual(notices.last, Notice(title: "A book is ready", body: "Connect your e-reader to copy \"one\"."))
+
+        connected = true
+        model.refreshReader()
+        try await wait { self.notices.count == 2 }
+        XCTAssertEqual(notices.last, Notice(title: "Copied to your e-reader", body: "one"))
+    }
+
+    func testOneNoticeForManyCopiesAndTheEject() async throws {
+        let model = makeModel()
+        model.autoEject = true
+        await model.setNotifications(true)
+        model.add([try write("a.epub", "a"), try write("b.epub", "b")])
+        try await wait { !model.copying && self.ejected == 1 }
+        XCTAssertEqual(notices, [Notice(title: "Copied to your e-reader", body: "2 books. You can disconnect the e-reader.")])
+    }
+
+    func testTellsAboutAFailureButNotAboutACancel() async throws {
+        services.tool = { _, arguments, _ in
+            if arguments.last!.hasSuffix("bad.acsm") { return (1, "Could not resolve host") }
+            try? await Task.sleep(nanoseconds: 60_000_000_000)
+            return (15, "")
+        }
+        let model = makeModel()
+        await model.setNotifications(true)
+        model.add([try write("bad.acsm", "ticket")])
+        try await wait { self.notices.count == 1 }
+        XCTAssertEqual(notices.last, Notice(title: "Shelve could not add \"bad\"", body: "No internet connection."))
+        model.add([try write("stalled.acsm", "ticket")])
+        model.cancelDownload()
+        try await wait { model.books.allSatisfy { $0.canRetry } }
+        XCTAssertEqual(notices.count, 1)
+    }
+
+    func testSilentWhenOffOrRefused() async throws {
+        services.askToNotify = { false }
+        let model = makeModel()
+        await model.setNotifications(true)
+        XCTAssertFalse(model.notifications)
+        XCTAssertNotNil(model.notificationError)
+        model.add([try write("a.epub", "a")])
+        try await wait { model.books.first?.state == .onReader && !model.copying }
+        XCTAssertEqual(notices, [])
+        XCTAssertFalse(makeModel().notifications)
+    }
+
+    func testRemindsTwoDaysBeforeALoanEnds() async throws {
+        let format = ISO8601DateFormatter()
+        let ends = try XCTUnwrap(format.date(from: "2099-01-10T10:00:00Z"))
+        for (id, date) in [("later", ends), ("tomorrow", Date().addingTimeInterval(86_400))] {
+            try write("Support/adept/loans/\(id).xml",
+                      "<loanToken><id>1</id><name>\(id)</name><validity>\(format.string(from: date))</validity></loanToken>")
+        }
+        let model = makeModel()
+        XCTAssertEqual(reminders, [])
+        await model.setNotifications(true)
+        XCTAssertEqual(reminders.last?.map(\.id), ["loan-later"], "The time for the other reminder is over")
+        XCTAssertEqual(reminders.last?.first?.date, ends.addingTimeInterval(-2 * 86_400))
+        XCTAssertTrue(makeModel().notifications, "The setting stays after a restart")
+        await model.setNotifications(false)
+        XCTAssertEqual(reminders.last, [])
+    }
+}
+
+final class UpdateTests: ReaderTestCase {
+    var requests = 0
+
+    override func setUp() async throws {
+        try await super.setUp()
+        services.version = "0.4.0"
+        services.latestVersion = { [unowned self] in
+            await MainActor.run { requests += 1 }
+            return "v0.5.0"
+        }
+    }
+
+    func testVersionOrder() throws {
+        let sorted = ["0.3.0-beta", "0.3.0", "0.3.1", "0.10.0", "1.0.0"].compactMap(AppVersion.init)
+        XCTAssertEqual(sorted.count, 5)
+        for (a, b) in zip(sorted, sorted.dropFirst()) { XCTAssertTrue(a < b, "\(a) < \(b)") }
+        XCTAssertEqual(AppVersion("v0.3.0"), AppVersion("0.3.0"))
+        XCTAssertNil(AppVersion("newest"))
+        XCTAssertNil(AppVersion("1.0"))
+    }
+
+    func testAsksOnlyWhenOnAndOnceADay() async throws {
+        let model = makeModel()
+        await model.checkForUpdate()
+        XCTAssertEqual(requests, 0, "The option is off, so there must be no request")
+        await model.setCheckUpdates(true)
+        XCTAssertEqual(requests, 1)
+        XCTAssertEqual(model.newVersion, "0.5.0")
+
+        let restarted = makeModel()
+        XCTAssertEqual(restarted.newVersion, "0.5.0")
+        await restarted.checkForUpdate()
+        XCTAssertEqual(requests, 1)
+        await restarted.checkForUpdate(now: Date().addingTimeInterval(90_000))
+        XCTAssertEqual(requests, 2)
+
+        await restarted.setCheckUpdates(false)
+        XCTAssertNil(restarted.newVersion)
+    }
+
+    func testNoticeGoesAfterTheUpdate() async throws {
+        await makeModel().setCheckUpdates(true)
+        services.version = "0.5.0"
+        XCTAssertNil(makeModel().newVersion)
+    }
+
+    func testFailedRequestIsTriedAgain() async throws {
+        services.latestVersion = { [unowned self] in
+            await MainActor.run { requests += 1 }
+            throw URLError(.notConnectedToInternet)
+        }
+        let model = makeModel()
+        await model.setCheckUpdates(true)
+        await model.checkForUpdate()
+        XCTAssertEqual(requests, 2)
+        XCTAssertNil(model.newVersion)
+    }
+
+    func testReadsTheReplyOfGitHub() throws {
+        XCTAssertEqual(try Updates.version(in: Data(#"{"tag_name": "v0.5.0", "name": "x"}"#.utf8), status: 200), "v0.5.0")
+        XCTAssertNil(try Updates.version(in: Data(), status: 404), "There is no full release yet")
+        XCTAssertThrowsError(try Updates.version(in: Data(), status: 500))
+    }
+}
+
+final class ProblemReportTests: ReaderTestCase {
+    func testReportHelpsWithoutAccountData() async throws {
+        try write("Support/adept/activation.xml", "<activationInfo><user>\(user)</user></activationInfo>")
+        try write("Reader/.kobo/version", "N418SECRET99,4.1.15,4.38.21908,4.1.15,4.1.15,00000000-0000-0000-0000-000000000388")
+        try write("Reader/.adobe-digital-editions/activation.xml",
+                  "<activationInfo><user>\(user)</user><loanToken>a</loanToken><adept:loanToken>b</adept:loanToken></activationInfo>")
+        services.version = "0.5.0-beta"
+        services.tool = { _, _, _ in
+            (1, "Exception code : 0x500b\nMessage : E_ADEPT_NO_TOKEN http://user.example.com/a?id=77 jan@example.com \(NSHomeDirectory())/x \("urn:uuid:11111111-2222-3333-4444-555555555555") Secret title")
+        }
+        let model = makeModel()
+        model.add([try write("one.acsm", "<dc:title>Secret title</dc:title>")])
+        try await wait { model.books.first?.canRetry == true }
+        let report = model.problemReport()
+        for part in ["Shelve 0.5.0-beta", "Kobo", "model code 388", "firmware 4.38.21908", "same Adobe ID", "2 loan tokens",
+                     "Download", "E_ADEPT_NO_TOKEN", "0x500b"] {
+            XCTAssertTrue(report.contains(part), "\(part) is missing in:\n\(report)")
+        }
+        for secret in ["N418", "SECRET", "example.com", "jan@", "id=77", NSHomeDirectory(), NSUserName(), "11111111", "Secret title"] {
+            XCTAssertFalse(report.contains(secret), "\(secret) is in:\n\(report)")
+        }
+    }
+
+    func testReportWithoutAReaderOrAnError() async throws {
+        connected = false
+        let report = makeModel().problemReport()
+        XCTAssertTrue(report.contains("E-reader: not connected"))
+        XCTAssertTrue(report.contains("Last error: none"))
+    }
+
+    func testReportDoesNotShowAnotherAdobeID() async throws {
+        try write("Support/adept/activation.xml", "<activationInfo><user>\(user)</user></activationInfo>")
+        try write("Reader/.adobe-digital-editions/activation.xml", "<user>urn:uuid:deadbeef-2222-3333-4444-555555555555</user>")
+        let report = makeModel().problemReport()
+        XCTAssertTrue(report.contains("a different Adobe ID"))
+        XCTAssertFalse(report.contains("deadbeef"))
     }
 }
