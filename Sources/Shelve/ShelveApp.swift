@@ -304,7 +304,7 @@ private struct SentList: View {
                         VStack(alignment: .leading, spacing: 1) {
                             Text(copy.title).lineLimit(1).truncationMode(.middle)
                             if copy.isLoan {
-                                Text("Library loan. Open a new .acsm file to send it again.")
+                                Text(copy.onReader ? "Library loan" : "Library loan. Open a new .acsm file to send it again.")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }

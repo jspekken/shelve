@@ -218,7 +218,8 @@ final class AppModel: ObservableObject {
     func setNotifications(_ on: Bool) async {
         notificationError = nil
         if on, await !services.askToNotify() {
-            notificationError = "macOS does not allow notifications from Shelve. Change this in System Settings, \"Notifications\"."
+            // macOS also refuses an app that runs from a temporary folder, for example directly after the download.
+            notificationError = "macOS does not allow notifications from Shelve. Make sure that Shelve is in the Applications folder, and allow it in System Settings, \"Notifications\"."
             return
         }
         notifications = on
