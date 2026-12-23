@@ -184,3 +184,38 @@ extension LoanSyncTests {
         XCTAssertEqual(attributes[.posixPermissions] as? Int, 0o600)
     }
 }
+
+extension LoanSyncTests {
+    var backups: URL { root.appendingPathComponent("adept/ReaderBackups") }
+
+    func testFirstChangeSavesTheReaderAuthorization() async throws {
+        try setupFiles()
+        let original = try Data(contentsOf: activation)
+        let first = try await send()
+        XCTAssertEqual(first, .onReader)
+
+        // A later loan changes the e-reader again. The backup stays the original.
+        try write("ebook", to: pending)
+        try write("""
+        <loanData xmlns="\(ns)"><licenseURL>service</licenseURL>\(token("provider", "2026-11-10T12:00:00Z", loans: "<loan>later</loan>"))</loanData>
+        """, to: pending.appendingPathExtension("loan.xml"))
+        let second = try await send()
+        XCTAssertEqual(second, .onReader)
+        XCTAssertTrue(try String(contentsOf: activation).contains("<loan>later</loan>"))
+
+        let files = try FileManager.default.contentsOfDirectory(at: backups, includingPropertiesForKeys: nil)
+        XCTAssertEqual(files.count, 1)
+        XCTAssertEqual(try Data(contentsOf: try XCTUnwrap(files.first)), original)
+        let attributes = try FileManager.default.attributesOfItem(atPath: try XCTUnwrap(files.first).path)
+        XCTAssertEqual(attributes[.posixPermissions] as? Int, 0o600)
+    }
+
+    func testReaderDoesNotChangeWithoutABackup() async throws {
+        try setupFiles()
+        try write("a file in the place of the folder", to: backups)
+        let before = try Data(contentsOf: activation)
+        let status = try await send()
+        guard case .failed = status else { return XCTFail("Changed the e-reader without a backup") }
+        XCTAssertEqual(try Data(contentsOf: activation), before)
+    }
+}

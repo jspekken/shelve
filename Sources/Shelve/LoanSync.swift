@@ -96,6 +96,19 @@ enum LoanSync {
         return adept.appendingPathComponent("LoanTokens/\(name).xml")
     }
 
+    /// Saves the authorization of the e-reader as it was before Shelve changed it.
+    /// The activation token names the file, so each registration has one backup.
+    private static func backUp(_ original: Data, token: XMLElement, in adept: URL) throws {
+        let fm = FileManager.default
+        let dir = adept.appendingPathComponent("ReaderBackups", isDirectory: true)
+        let name = SHA256.hash(data: Data(token.xmlString.utf8)).map { String(format: "%02x", $0) }.joined()
+        let url = dir.appendingPathComponent("\(name).xml")
+        guard !fm.fileExists(atPath: url.path) else { return }
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        guard fm.createFile(atPath: url.path, contents: original, attributes: [.posixPermissions: 0o600])
+        else { throw CocoaError(.fileWriteUnknown) }
+    }
+
     static func sync(_ data: Data, adept: URL, activation: URL) throws {
         let mac = try document(Data(contentsOf: adept.appendingPathComponent("activation.xml")), root: "activationInfo")
         guard let source = mac.rootElement() else { throw Failure.invalid }
@@ -111,8 +124,8 @@ enum LoanSync {
         let original = try Data(contentsOf: activation)
         let device = try document(original, root: "activationInfo")
         guard let root = device.rootElement(), try account(root) == user,
-              root.elements("activationToken").count == 1,
-              try root.elements("activationToken").first?.value("user") == user else { throw Failure.account }
+              root.elements("activationToken").count == 1, let registration = root.elements("activationToken").first,
+              try registration.value("user") == user else { throw Failure.account }
 
         let old = try root.elements("loanToken").filter { try $0.value("operatorURL") == loan.provider }
         guard old.count <= 1 else { throw Failure.invalid }
@@ -152,6 +165,7 @@ enum LoanSync {
             container.addChild(info)
         }
         guard update || !hasService else { return }
+        try backUp(original, token: registration, in: adept)
         let result = device.xmlData(options: [.nodePreserveWhitespace])
         let checked = try document(result, root: "activationInfo")
         guard let check = checked.rootElement(), try account(check) == user,
