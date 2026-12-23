@@ -1,0 +1,45 @@
+name: Tests
+
+# Runs the tests and builds the app for each change. It publishes nothing.
+on:
+  push:
+    branches: [main, "release/**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  swift:
+    name: Swift tests
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+      - run: swift test
+
+  app:
+    name: App build
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+
+      # The build script contains the pinned commits of these dependencies.
+      - uses: actions/cache@v6
+        with:
+          path: vendor
+          key: vendor-${{ hashFiles('scripts/build.sh') }}
+
+      - name: Install dependencies
+        run: brew install openssl libzip pugixml
+
+      - name: Build
+        run: ./scripts/build.sh
+
+      - name: Check the build
+        run: |
+          build/Shelve.app/Contents/Helpers/acsmdownloader -V
+          codesign --verify --deep build/Shelve.app
