@@ -178,6 +178,7 @@ Sources/Shelve/BookTransfer.swift  Stages books and copies them to the reader
 Sources/Shelve/LoanSync.swift    Merges signed loan data into a matching reader
 tools/loan-export.patch          Extends the downloader in the build directory
 tools/loan_export.h              Extracts the signed loan data
+tools/network-timeout.patch      Stops a download when the server does not answer
 Sources/Shelve/Tool.swift        Runs the bundled libgourou tools
 tools/authorize_reader.cpp       Authorizes an e-reader for your Adobe ID
 scripts/build.sh                 Builds the tools and the app bundle

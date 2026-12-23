@@ -34,12 +34,14 @@ if [ ! -d "$GOUROU/lib/updfparser" ]; then
     git -C "$GOUROU/lib/updfparser" checkout --quiet "$UPDFPARSER_COMMIT"
 fi
 
-# Apply our small downloader extension to build copies only.
+# Apply our small changes to build copies only: the export of the signed loan
+# data, and a time limit for a server that does not answer.
 PATCHED="$OUT/loan-export"
 mkdir -p "$TOOLS" "$PATCHED/include" "$PATCHED/utils"
 cp "$GOUROU"/include/*.h "$PATCHED/include/"
-cp "$GOUROU/utils/acsmdownloader.cpp" "$PATCHED/utils/"
+cp "$GOUROU/utils/acsmdownloader.cpp" "$GOUROU/utils/drmprocessorclientimpl.cpp" "$PATCHED/utils/"
 patch -s -d "$PATCHED" -p0 < "$ROOT/tools/loan-export.patch"
+patch -s -d "$PATCHED" -p0 < "$ROOT/tools/network-timeout.patch"
 
 clang++ -std=c++17 -I"$ROOT/tools" -I"$PUGIXML/include" "$ROOT/Tests/loan_export.cpp" \
     "$PUGIXML/lib/libpugixml.a" -o "$PATCHED/test-export"
@@ -51,7 +53,7 @@ build_tool() {
         -I"$PATCHED/include" -I"$ROOT/tools" -I"$GOUROU/lib/updfparser/include" -I"$GOUROU/utils" \
         -I"$OPENSSL/include" -I"$PUGIXML/include" -I"$LIBZIP/include" \
         "$GOUROU"/src/*.cpp "$GOUROU"/lib/updfparser/src/*.cpp \
-        "$GOUROU/utils/drmprocessorclientimpl.cpp" "$GOUROU/utils/utils_common.cpp" \
+        "$PATCHED/utils/drmprocessorclientimpl.cpp" "$GOUROU/utils/utils_common.cpp" \
         "$2" \
         "$OPENSSL/lib/libcrypto.a" "$PUGIXML/lib/libpugixml.a" \
         -L"$LIBZIP/lib" -lzip -lz -lcurl \

@@ -1,0 +1,12 @@
+--- utils/drmprocessorclientimpl.cpp
++++ utils/drmprocessorclientimpl.cpp
+@@ -240,4 +240,9 @@
+     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1);
+ 
++    // Shelve: stop if there is no connection after 30 seconds, or if no data
++    // arrives for 60 seconds. A slow download of a big book can continue.
++    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 30L);
++    curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, 1L);
++    curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, 60L);
+ 
+     struct curl_slist *list = NULL;
