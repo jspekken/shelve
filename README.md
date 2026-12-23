@@ -95,7 +95,7 @@ Adobe needs to know the computer that downloads a book. Shelve offers two ways t
 
 **Sign in with your Adobe ID.** Shelve registers this Mac as a new computer. This counts against the limit of registered computers on your Adobe ID.
 
-"Remove registration…" in "Settings" deletes only Shelve's own copy. It never touches the registration of Adobe Digital Editions. If you signed in with your Adobe ID, the registration still counts on Adobe's side after you remove it locally.
+"Remove registration…" in "Settings" deletes only Shelve's own copy, and the backups of e-reader authorizations in it. Shelve keeps the loan records, and shows them again after you register with the same Adobe ID. It never touches the registration of Adobe Digital Editions. If you signed in with your Adobe ID, the registration still counts on Adobe's side after you remove it locally.
 
 ## Privacy and security
 
@@ -108,8 +108,10 @@ What it stores, all under `~/Library/Application Support/Shelve`:
 | `adept/` | Your Adobe registration: `activation.xml`, `device.xml`, `devicesalt`. Readable only by your user account. Treat this folder like a password. |
 | `adept/loans/`, `adept/LoanTokens/` | Loan return records and the latest signed loan data for each provider |
 | `Queue/` | Copies of `.acsm` files that Shelve did not download yet |
+| `adept/ReaderBackups/` | The `activation.xml` of each e-reader as it was before Shelve changed it for the first time. It contains Adobe credentials. |
+| `SavedLoans/` | Loan records that Shelve keeps after "Remove registration…", for each Adobe ID |
 | `Pending/` | Books waiting for transfer and their associated signed loan data |
-| `Sent/` | A copy of each book that was put on the e-reader |
+| `Sent/` | A copy of each book that was put on the e-reader. "Settings" shows the size and can move the copies to the Trash. |
 
 Your Adobe password is passed to `adept_activate` through stdin and is not stored.
 
@@ -146,7 +148,7 @@ No. The book you get is the same protected EPUB or PDF that Adobe Digital Editio
 
 Library loan transfers are experimental. Open a fresh library `.acsm` file in Shelve. Earlier versions discarded the signed loan token, so copying an old EPUB or PDF alone cannot repair a failed transfer.
 
-On a reader authorized for the same account, Shelve updates the signed loan token and matching license service in `.adobe-digital-editions/activation.xml`. It keeps the reader's registration, newer tokens and other providers' loans. Quit Adobe Digital Editions before transferring. For readers that hide the authorization file, use Adobe Digital Editions.
+On a reader authorized for the same account, Shelve updates the signed loan token and matching license service in `.adobe-digital-editions/activation.xml`. It keeps the reader's registration, newer tokens and other providers' loans. Before the first change, it saves the original file on your Mac in `~/Library/Application Support/Shelve/adept/ReaderBackups`. To restore it, copy that file back to the reader with the name `activation.xml`. Quit Adobe Digital Editions before transferring. For readers that hide the authorization file, use Adobe Digital Editions.
 
 If you try [a Libby loan on Kobo](https://github.com/jspekken/shelve/issues/3), please report the model, firmware, format and whether it opened. Keep your registration and loan files private.
 

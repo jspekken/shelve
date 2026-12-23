@@ -191,3 +191,73 @@ extension QueueTests {
         XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path))
     }
 }
+
+extension QueueTests {
+    /// Registers `user`, as adept_activate does. It refuses a directory that exists.
+    static func activator(_ user: String) -> Tool.Runner {
+        { _, arguments, _ in
+            let dir = URL(fileURLWithPath: arguments[arguments.firstIndex(of: "-O")! + 1])
+            guard !FileManager.default.fileExists(atPath: dir.path) else { return (1, "exists") }
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try? Data("<activationInfo><user>\(user)</user></activationInfo>".utf8)
+                .write(to: dir.appendingPathComponent("activation.xml"))
+            return (0, "")
+        }
+    }
+
+    func signIn(_ user: String) async throws -> AppModel {
+        let model = AppModel(supportDir: support, tool: Self.activator(user))
+        model.signIn(email: "reader@example.invalid", password: "secret")
+        try await wait { !model.signingIn }
+        XCTAssertTrue(model.signedIn)
+        return model
+    }
+
+    func testLoansComeBackForTheSameAdobeIDOnly() async throws {
+        try register()
+        try write("Support/adept/devicesalt", "key")
+        try write("Support/adept/loans/abc.xml", "<loanToken><id>1</id><name>Borrowed</name></loanToken>")
+        try write("Support/adept/LoanTokens/provider.xml", "signed")
+        let model = AppModel(supportDir: support)
+        XCTAssertEqual(model.loans.map(\.title), ["Borrowed"])
+
+        model.clearRegistration()
+        XCTAssertFalse(model.signedIn)
+        XCTAssertEqual(model.loans.count, 0)
+        XCTAssertEqual(files("Support/adept"), [], "The credentials must go")
+
+        let other = try await signIn("urn:uuid:99999999-2222-3333-4444-555555555555")
+        XCTAssertEqual(other.loans.count, 0)
+        other.clearRegistration()
+
+        let same = try await signIn(user)
+        XCTAssertEqual(same.loans.map(\.title), ["Borrowed"])
+        XCTAssertEqual(files("Support/adept/LoanTokens"), ["provider.xml"])
+    }
+
+    func testRegistrationStaysDuringADownload() async throws {
+        try register()
+        let model = AppModel(supportDir: support, tool: { _, _, _ in
+            try? await Task.sleep(nanoseconds: 60_000_000_000)
+            return (15, "")
+        })
+        model.add([try write("Downloads/one.acsm", "ticket")])
+        XCTAssertFalse(model.canRemoveRegistration)
+        model.clearRegistration()
+        XCTAssertTrue(model.signedIn)
+        model.cancelDownload()
+        try await wait { model.canRemoveRegistration }
+    }
+
+    func testSentCopiesCanBeCounted() async throws {
+        try write("Support/Sent/a.epub", "12345")
+        try write("Support/Sent/b.pdf", "123")
+        try write("Support/Sent/.DS_Store", "hidden")
+        let model = AppModel(supportDir: support, trash: { try FileManager.default.removeItem(at: $0) })
+        model.refreshSent()
+        XCTAssertEqual(model.sentCopies, SentCopies(count: 2, bytes: 8))
+        model.trashSent()
+        XCTAssertEqual(model.sentCopies, SentCopies(count: 0, bytes: 0))
+        XCTAssertEqual(files("Support/Sent"), [".DS_Store"])
+    }
+}

@@ -139,7 +139,8 @@ private struct Footer: View {
             Button("Remove", role: .destructive) { model.clearRegistration() }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Shelve forgets its copy of the Adobe registration. The registration of Adobe Digital Editions on this Mac stays.")
+            Text("Shelve forgets its copy of the Adobe registration and its backups of e-reader authorizations. The registration of Adobe Digital Editions on this Mac stays."
+                 + (model.loans.isEmpty ? "" : " To return your loans with Shelve later, register again with the same Adobe ID."))
         }
     }
 }
@@ -160,15 +161,27 @@ private struct SettingsList: View {
             } else {
                 Button("Open .acsm files with Shelve") { model.makeDefaultACSMApp() }
             }
+            if model.sentCopies.count > 0 {
+                Divider()
+                Text("Copies of sent books on this Mac: \(model.sentCopies.count) (\(model.sentCopies.bytes.formatted(.byteCount(style: .file))))")
+                HStack {
+                    Button("Show in Finder") { model.showSent() }
+                    Button("Move to Trash") { model.trashSent() }
+                }
+            }
             if model.signedIn {
                 Divider()
                 Button("Remove registration…", action: removeRegistration)
+                    .disabled(!model.canRemoveRegistration)
             }
         }
         .toggleStyle(.checkbox)
         .padding(16)
         .frame(width: 330, alignment: .leading)
-        .onAppear { model.refreshDefaultApp() }
+        .onAppear {
+            model.refreshDefaultApp()
+            model.refreshSent()
+        }
     }
 }
 

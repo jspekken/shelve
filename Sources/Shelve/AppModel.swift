@@ -35,6 +35,12 @@ struct Loan: Identifiable {
     let returnBy: Date?
 }
 
+/// The copies of sent books that the app keeps on this Mac.
+struct SentCopies: Equatable {
+    var count = 0
+    var bytes: Int64 = 0
+}
+
 /// An e-reader family that the app can find and fill.
 struct SupportedDevice: Identifiable {
     let name: String
@@ -97,6 +103,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var loans: [Loan] = []
     @Published private(set) var returningLoan: String?
     @Published var loanError: String?
+    @Published private(set) var sentCopies = SentCopies()
 
     /// True if the connected e-reader has no Adobe authorization and the app can add one.
     @Published private(set) var canAuthorizeReader = false
@@ -121,7 +128,7 @@ final class AppModel: ObservableObject {
     private let fileManager = FileManager.default
     private let tool: Tool.Runner
     private let trash: (URL) throws -> Void
-    private var downloading = false
+    @Published private var downloading = false
     private var downloadTask: Task<Void, Never>?
     private var watchSource: DispatchSourceFileSystemObject?
     private var watchStart = Date()
@@ -139,6 +146,8 @@ final class AppModel: ObservableObject {
     private var pendingDir: URL { supportDir.appendingPathComponent("Pending", isDirectory: true) }
     /// A copy of each book that the app put on the e-reader.
     var sentDir: URL { supportDir.appendingPathComponent("Sent", isDirectory: true) }
+    /// Loan records of a removed registration, in one folder for each Adobe ID.
+    private var savedLoansDir: URL { supportDir.appendingPathComponent("SavedLoans", isDirectory: true) }
 
     init(supportDir: URL, tool: @escaping Tool.Runner = { await Tool.run($0, $1, stdin: $2) },
          trash: @escaping (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }) {
@@ -201,6 +210,7 @@ final class AppModel: ObservableObject {
             signedIn = ok
             signingIn = false
             if ok {
+                restoreLoans()
                 checkReaderAuthorization()
                 pump()
             }
@@ -308,6 +318,7 @@ final class AppModel: ObservableObject {
             signedIn = error == nil
             signingIn = false
             if signedIn {
+                restoreLoans()
                 checkReaderAuthorization()
                 pump()
             }
@@ -318,12 +329,64 @@ final class AppModel: ObservableObject {
     /// It does not change the activation file or the keychain item of
     /// Adobe Digital Editions, so that registration of this Mac stays.
     func clearRegistration() {
+        guard canRemoveRegistration else { return }
+        do {
+            try saveLoans()
+        } catch {
+            loanError = "Shelve kept the registration, because it cannot save your loans. \(error.localizedDescription)"
+            return
+        }
         try? fileManager.removeItem(at: adeptDir)
         signedIn = false
         signInError = nil
         readerWarning = nil
         canAuthorizeReader = false
         loans = []
+    }
+
+    /// False while a tool or a copy uses the registration.
+    var canRemoveRegistration: Bool {
+        !downloading && !copying && !authorizingReader && returningLoan == nil
+    }
+
+    /// The Adobe user ID of this Mac.
+    private var macUser: String? {
+        guard let mine = try? String(contentsOf: adeptDir.appendingPathComponent("activation.xml"), encoding: .utf8),
+              let range = mine.range(of: #"user>\s*(urn:uuid:[0-9a-fA-F-]+)"#, options: .regularExpression),
+              let uuid = mine[range].range(of: #"urn:uuid:[0-9a-fA-F-]+"#, options: .regularExpression)
+        else { return nil }
+        return String(mine[range][uuid])
+    }
+
+    /// The folders in `adeptDir` that belong to the loans and hold no credentials.
+    private static let loanFolders = ["loans", "LoanTokens"]
+
+    /// Keeps the loan records when the registration goes. The user can return
+    /// the loans again after a new registration with the same Adobe ID.
+    private func saveLoans() throws {
+        guard let user = macUser else { return }
+        try moveLoans(from: adeptDir, to: savedLoansDir.appendingPathComponent(String(user.dropFirst(9)).lowercased()))
+    }
+
+    private func restoreLoans() {
+        if let user = macUser {
+            try? moveLoans(from: savedLoansDir.appendingPathComponent(String(user.dropFirst(9)).lowercased()), to: adeptDir)
+        }
+        reloadLoans()
+    }
+
+    private func moveLoans(from source: URL, to target: URL) throws {
+        for folder in Self.loanFolders {
+            let old = source.appendingPathComponent(folder, isDirectory: true)
+            let new = target.appendingPathComponent(folder, isDirectory: true)
+            guard fileManager.fileExists(atPath: old.path) else { continue }
+            try fileManager.createDirectory(at: new, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            for file in try fileManager.contentsOfDirectory(at: old, includingPropertiesForKeys: nil) {
+                let place = new.appendingPathComponent(file.lastPathComponent)
+                if fileManager.fileExists(atPath: place.path) { try fileManager.removeItem(at: place) }
+                try fileManager.moveItem(at: file, to: place)
+            }
+        }
     }
 
     // MARK: Download
@@ -529,6 +592,29 @@ final class AppModel: ObservableObject {
         }
     }
 
+    // MARK: Copies of sent books
+
+    private var sentFiles: [URL] {
+        (try? fileManager.contentsOfDirectory(at: sentDir, includingPropertiesForKeys: [.fileSizeKey],
+                                              options: .skipsHiddenFiles)) ?? []
+    }
+
+    func refreshSent() {
+        let files = sentFiles
+        let sizes = files.map { (try? $0.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0 }
+        sentCopies = SentCopies(count: files.count, bytes: Int64(sizes.reduce(0, +)))
+    }
+
+    func showSent() {
+        NSWorkspace.shared.open(sentDir)
+    }
+
+    /// Moves the copies on this Mac to the Trash. The books on the e-reader stay.
+    func trashSent() {
+        for file in sentFiles { try? trash(file) }
+        refreshSent()
+    }
+
     // MARK: E-reader
 
     func refreshReader() {
@@ -625,11 +711,7 @@ final class AppModel: ObservableObject {
         readerWarning = nil
         canAuthorizeReader = false
         guard let readerURL, let reader, signedIn else { return }
-        guard let mine = try? String(contentsOf: adeptDir.appendingPathComponent("activation.xml"), encoding: .utf8),
-              let range = mine.range(of: #"user>\s*(urn:uuid:[0-9a-fA-F-]+)"#, options: .regularExpression),
-              let uuid = mine[range].range(of: #"urn:uuid:[0-9a-fA-F-]+"#, options: .regularExpression)
-        else { return }
-        let myUser = String(mine[range][uuid])
+        guard let myUser = macUser else { return }
 
         // Some e-readers do not show the authorization file. No check is possible then.
         guard let activationPath = reader.activationPath else { return }
