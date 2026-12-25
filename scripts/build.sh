@@ -35,7 +35,8 @@ if [ ! -d "$GOUROU/lib/updfparser" ]; then
 fi
 
 # Apply our small changes to build copies only: the export of the signed loan
-# data, a time limit for a server that does not answer, and the ByteBooks keys.
+# data, a time limit for a server that does not answer, the ByteBooks keys, and
+# the place of the OpenSSL module in the app.
 PATCHED="$OUT/loan-export"
 OBJECTS="$PATCHED/objects"
 rm -rf "$OBJECTS"
@@ -45,7 +46,7 @@ cp "$GOUROU"/src/*.cpp "$PATCHED/src/"
 for tool in acsmdownloader adept_activate adept_loan_mgt drmprocessorclientimpl; do
     cp "$GOUROU/utils/$tool.cpp" "$PATCHED/utils/"
 done
-for change in loan-export network-timeout bytebooks; do
+for change in loan-export network-timeout bytebooks openssl-module; do
     patch -s -d "$PATCHED" -p0 < "$ROOT/tools/$change.patch"
 done
 
@@ -125,9 +126,35 @@ copy_deps() {
 for tool in $HELPERS; do
     copy_deps "$APP/Contents/Helpers/$tool"
 done
+# OpenSSL loads this module when a tool starts, so otool does not show it. The
+# keys of Adobe use old encryption that is only in this module.
+cp "$OPENSSL/lib/ossl-modules/legacy.dylib" "$FW/legacy.dylib"
+chmod u+w "$FW/legacy.dylib"
+install_name_tool -id "@rpath/legacy.dylib" "$FW/legacy.dylib" 2>/dev/null
+copy_deps "$FW/legacy.dylib"
 
 # Ad-hoc signature. Apple silicon refuses changed binaries without one.
 codesign --force -s - "$FW"/*.dylib "$APP/Contents/Helpers"/* 2>/dev/null
 codesign --force -s - "$APP"
+
+# Start each tool as on a Mac without Homebrew. With an empty registration, a
+# tool gives an error about that, but only after OpenSSL started.
+CHECK="$(mktemp -d)"
+trap 'rm -rf "$CHECK"' EXIT
+touch "$CHECK/activation.xml" "$CHECK/devicesalt" "$CHECK/book.acsm"
+echo "<deviceInfo><deviceClass>a</deviceClass><deviceType>a</deviceType><fingerprint>a</fingerprint></deviceInfo>" > "$CHECK/device.xml"
+start_tool() {
+    local output
+    output="$(sandbox-exec -p '(version 1)(allow default)(deny file-read* (subpath "/opt/homebrew"))(deny network*)' \
+        "$APP/Contents/Helpers/$1" "${@:3}" 2>&1 || true)"
+    if [[ "$output" != *"$2"* ]]; then
+        printf '%s does not start on a Mac without Homebrew:\n%s\n' "$1" "$output" >&2
+        exit 1
+    fi
+}
+start_tool acsmdownloader "Invalid" -D "$CHECK" -O "$CHECK" "$CHECK/book.acsm"
+start_tool adept_loan_mgt "Invalid" -D "$CHECK" -l
+start_tool authorize_reader "Invalid" -D "$CHECK" -r "$CHECK" -n
+start_tool adept_activate "Couldn't resolve host" -a -r -O "$CHECK/new"
 
 echo "Built: $APP"

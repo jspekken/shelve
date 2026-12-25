@@ -90,6 +90,7 @@ The build script:
 - runs the tools against a stand-in for the servers, with `Tests/bytebooks.cpp`
 - builds the SwiftUI app with SwiftPM
 - puts everything in `build/Shelve.app` with an ad-hoc code signature
+- starts each tool without access to Homebrew, to make sure that the app works on other Macs
 
 The app is not notarized. If you copy a build to another Mac, macOS Gatekeeper blocks it until you allow it in System Settings.
 
@@ -197,6 +198,7 @@ Sources/Shelve/LoanSync.swift    Merges signed loan data into a matching reader
 tools/loan-export.patch          Extends the downloader in the build directory
 tools/loan_export.h              Extracts the signed loan data
 tools/network-timeout.patch      Stops a download when the server does not answer
+tools/openssl-module.patch       Lets the tools find the OpenSSL module in the app
 tools/bytebooks.patch            Adds the ByteBooks server and keys to libgourou
 Tests/bytebooks.cpp              Runs the tools against a stand-in for the servers
 Sources/Shelve/Tool.swift        Runs the bundled libgourou tools
