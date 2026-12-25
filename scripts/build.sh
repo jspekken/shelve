@@ -35,39 +35,51 @@ if [ ! -d "$GOUROU/lib/updfparser" ]; then
 fi
 
 # Apply our small changes to build copies only: the export of the signed loan
-# data, and a time limit for a server that does not answer.
+# data, a time limit for a server that does not answer, and the ByteBooks keys.
 PATCHED="$OUT/loan-export"
-mkdir -p "$TOOLS" "$PATCHED/include" "$PATCHED/utils"
+OBJECTS="$PATCHED/objects"
+rm -rf "$OBJECTS"
+mkdir -p "$TOOLS" "$OBJECTS" "$PATCHED/include" "$PATCHED/src" "$PATCHED/utils"
 cp "$GOUROU"/include/*.h "$PATCHED/include/"
-cp "$GOUROU/utils/acsmdownloader.cpp" "$GOUROU/utils/drmprocessorclientimpl.cpp" "$PATCHED/utils/"
-patch -s -d "$PATCHED" -p0 < "$ROOT/tools/loan-export.patch"
-patch -s -d "$PATCHED" -p0 < "$ROOT/tools/network-timeout.patch"
+cp "$GOUROU"/src/*.cpp "$PATCHED/src/"
+for tool in acsmdownloader adept_activate adept_loan_mgt drmprocessorclientimpl; do
+    cp "$GOUROU/utils/$tool.cpp" "$PATCHED/utils/"
+done
+for change in loan-export network-timeout bytebooks; do
+    patch -s -d "$PATCHED" -p0 < "$ROOT/tools/$change.patch"
+done
 
 clang++ -std=c++17 -I"$ROOT/tools" -I"$PUGIXML/include" "$ROOT/Tests/loan_export.cpp" \
     "$PUGIXML/lib/libpugixml.a" -o "$PATCHED/test-export"
 "$PATCHED/test-export"
 
+FLAGS=(-O2 -std=c++17 -w
+    -I"$PATCHED/include" -I"$PATCHED/utils" -I"$ROOT/tools" -I"$GOUROU/lib/updfparser/include" -I"$GOUROU/utils"
+    -I"$OPENSSL/include" -I"$PUGIXML/include" -I"$LIBZIP/include")
+# All tools use the same library code, so compile it one time.
+printf '%s\0' "$PATCHED"/src/*.cpp "$GOUROU"/lib/updfparser/src/*.cpp \
+    "$PATCHED/utils/drmprocessorclientimpl.cpp" "$GOUROU/utils/utils_common.cpp" |
+    (cd "$OBJECTS" && xargs -0 -n 1 -P 4 clang++ "${FLAGS[@]}" -c)
+
 build_tool() {
-    # $1 = output name, $2 = source file with main()
-    clang++ -O2 -std=c++17 -w \
-        -I"$PATCHED/include" -I"$ROOT/tools" -I"$GOUROU/lib/updfparser/include" -I"$GOUROU/utils" \
-        -I"$OPENSSL/include" -I"$PUGIXML/include" -I"$LIBZIP/include" \
-        "$GOUROU"/src/*.cpp "$GOUROU"/lib/updfparser/src/*.cpp \
-        "$PATCHED/utils/drmprocessorclientimpl.cpp" "$GOUROU/utils/utils_common.cpp" \
-        "$2" \
+    # $1 = output file, $2 = source file with main()
+    clang++ "${FLAGS[@]}" "$2" "$OBJECTS"/*.o \
         "$OPENSSL/lib/libcrypto.a" "$PUGIXML/lib/libpugixml.a" \
         -L"$LIBZIP/lib" -lzip -lz -lcurl \
-        -o "$TOOLS/$1"
+        -o "$1"
 }
+# The tools against a stand-in for the servers. This needs no network and no account.
+build_tool "$PATCHED/test-bytebooks" "$ROOT/Tests/bytebooks.cpp"
+"$PATCHED/test-bytebooks"
+
 # Three libgourou tools: download, activation, and loans.
 # The DRM removal tool of libgourou is not built.
 HELPERS="acsmdownloader adept_activate adept_loan_mgt authorize_reader"
-build_tool acsmdownloader "$PATCHED/utils/acsmdownloader.cpp"
-for tool in adept_activate adept_loan_mgt; do
-    build_tool "$tool" "$GOUROU/utils/$tool.cpp"
+for tool in acsmdownloader adept_activate adept_loan_mgt; do
+    build_tool "$TOOLS/$tool" "$PATCHED/utils/$tool.cpp"
 done
 # The tool of this project that authorizes an e-reader.
-build_tool authorize_reader "$ROOT/tools/authorize_reader.cpp"
+build_tool "$TOOLS/authorize_reader" "$ROOT/tools/authorize_reader.cpp"
 
 # --- 2. Swift app -------------------------------------------------------------
 cd "$ROOT"

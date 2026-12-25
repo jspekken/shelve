@@ -17,6 +17,11 @@ struct AppVersion: Comparable {
     }
 }
 
+/// The new owner of the Adobe servers for ebooks.
+enum ByteBooks {
+    static let register = URL(string: "https://dtsbytebooks.com/register")!
+}
+
 enum Updates {
     static let page = URL(string: "https://github.com/jspekken/shelve/releases/latest")!
     static let issues = URL(string: "https://github.com/jspekken/shelve/issues")!

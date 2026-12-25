@@ -235,6 +235,26 @@ extension QueueTests {
         XCTAssertEqual(files("Support/adept/LoanTokens"), ["provider.xml"])
     }
 
+    /// A registration from before ByteBooks, or from Adobe Digital Editions 4.5, has only the Adobe keys.
+    func testKnowsARegistrationWithoutByteBooksKeys() async throws {
+        XCTAssertFalse(AppModel(supportDir: support).hasOldRegistration, "There is no registration")
+        try register()
+        XCTAssertTrue(AppModel(supportDir: support).hasOldRegistration)
+        try write("Support/adept/activation.xml",
+                  "<activationInfo><user>\(user)</user><adept:pkcs12 ofByteBooks=\"true\">a</adept:pkcs12><adept:pkcs12>b</adept:pkcs12></activationInfo>")
+        XCTAssertFalse(AppModel(supportDir: support).hasOldRegistration)
+    }
+
+    func testExplainsTheErrorsOfTheNewServers() {
+        // The real replies of the ByteBooks servers, December 2026.
+        let refused = "Message : E_ADEPT_INVALID_CERTIFICATE http://localhost:8080/fulfillment/Auth authentication Signature%20does%20not%20match."
+        XCTAssertTrue(Tool.friendlyError(refused).contains("sign in with a ByteBooks ID"))
+        XCTAssertFalse(Tool.isPermanent(refused), "The same .acsm file works after a new sign-in")
+        XCTAssertTrue(Tool.friendlyError("E_ADEPT_RESET_PW_REQUIRED https://activate.dtsbytebooks.com/adept/SignInDirect")
+            .contains("Create a ByteBooks ID"))
+        XCTAssertTrue(Tool.friendlyError("Error : E_SHELVE_READER_NO_ADOBE_KEYS").contains("e-reader"))
+    }
+
     func testRegistrationStaysDuringADownload() async throws {
         try register()
         let model = AppModel(supportDir: support, tool: { _, _, _ in

@@ -40,6 +40,15 @@ struct ContentView: View {
     @EnvironmentObject private var model: AppModel
 
     var body: some View {
+        // frame(minHeight:) hides that the content is higher, and then the window cuts it off.
+        ZStack(alignment: .top) {
+            Color.clear.frame(height: 420)
+            content
+        }
+        .frame(width: 440)
+    }
+
+    private var content: some View {
         VStack(spacing: 16) {
             if !model.signedIn {
                 SignInForm()
@@ -61,8 +70,6 @@ struct ContentView: View {
             Footer()
         }
         .padding(20)
-        .frame(width: 440)
-        .frame(minHeight: 420)
     }
 }
 
@@ -227,7 +234,7 @@ private struct Footer: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Shelve forgets its copy of the Adobe registration and its backups of e-reader authorizations. The registration of Adobe Digital Editions on this Mac stays."
-                 + (model.loans.isEmpty ? "" : " To return your loans with Shelve later, register again with the same Adobe ID."))
+                 + (model.loans.isEmpty ? "" : " To return your loans with Shelve later, register again with the same account."))
         }
     }
 }
@@ -276,6 +283,13 @@ private struct SettingsList: View {
             }
             if model.signedIn {
                 Divider()
+                if model.hasOldRegistration {
+                    Text("This registration works until 30 June 2027. Before that date, create a ByteBooks ID, remove the registration, and sign in again.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Link("Create a ByteBooks ID", destination: ByteBooks.register)
+                }
                 Button("Remove registration…", action: removeRegistration)
                     .disabled(!model.canRemoveRegistration)
             }
@@ -659,7 +673,7 @@ private struct SignInForm: View {
             if model.canUseADERegistration {
                 Text("Use the registration of this Mac")
                     .font(.title3)
-                Text("Adobe Digital Editions registered this Mac already. The app can use that registration. macOS asks for your login password one time.")
+                Text("Adobe Digital Editions registered this Mac already. The app can use that registration until 30 June 2027. macOS asks for your login password one time.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -667,13 +681,19 @@ private struct SignInForm: View {
                     .disabled(model.signingIn)
                 Divider().padding(.vertical, 6)
             }
-            Text(model.canUseADERegistration ? "Or sign in with your Adobe ID" : "Sign in with your Adobe ID")
-                .font(.title3)
-            Text("Use the same Adobe ID as on your e-reader. The app registers this Mac one time. It does not keep the password.")
+            HStack(alignment: .firstTextBaseline) {
+                Text(model.canUseADERegistration ? "Or sign in with your ByteBooks ID" : "Sign in with your ByteBooks ID")
+                    .font(.title3)
+                Spacer(minLength: 0)
+                Link("Create one", destination: ByteBooks.register)
+                    .font(.callout)
+                    .help("Opens the page of ByteBooks where you create a free ByteBooks ID")
+            }
+            Text("This replaces the Adobe ID. If you have an Adobe ID, create the ByteBooks ID with the same email address, and select that you already have an Adobe account. If you do not, your e-reader does not match. Shelve does not keep the password.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            TextField("Adobe ID (email)", text: $email)
+            TextField("ByteBooks ID (email)", text: $email)
                 .textContentType(.username)
             SecureField("Password", text: $password)
                 .textContentType(.password)

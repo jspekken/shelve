@@ -61,8 +61,8 @@ These cannot work:
 ## Requirements
 
 - The release ZIP requires macOS 15 or later on Apple silicon. The Swift source targets macOS 13, but a local build also depends on the macOS versions required by Homebrew libraries. Intel Macs are untested, and the build script assumes Homebrew in `/opt/homebrew`.
-- An Adobe ID
-- An e-reader that is authorized with that same Adobe ID
+- A ByteBooks ID. It is free, and it replaces the Adobe ID (see [Registration](#registration)).
+- An e-reader that is authorized with that same account
 
 ## Download
 
@@ -80,13 +80,14 @@ brew install openssl libzip pugixml
 open build/Shelve.app
 ```
 
-Run `swift test` to test transfers and loan sync with temporary files. The build script also runs a C++ test for loan export. Neither test needs an Adobe ID or a connected device.
+Run `swift test` to test transfers and loan sync with temporary files. The build script also runs C++ tests for loan export and for the ByteBooks keys. No test needs an account or a connected device.
 
 The build script:
 
 - downloads [libgourou](https://forge.soutade.fr/soutade/libgourou) and uPDFParser at pinned commits into `vendor/`
 - builds three of its command-line tools: `acsmdownloader`, `adept_activate` and `adept_loan_mgt`
 - builds `tools/authorize_reader.cpp`, the tool of this project that authorizes an e-reader
+- runs the tools against a stand-in for the servers, with `Tests/bytebooks.cpp`
 - builds the SwiftUI app with SwiftPM
 - puts everything in `build/Shelve.app` with an ad-hoc code signature
 
@@ -94,17 +95,21 @@ The app is not notarized. If you copy a build to another Mac, macOS Gatekeeper b
 
 ## Registration
 
-Adobe needs to know the computer that downloads a book. Shelve offers two ways to do this on first start.
+The ebook service needs to know the computer that downloads a book. In 2026, ByteBooks (Wipro) took over this service from Adobe. Since 23 June 2026, a new registration needs a [ByteBooks ID](https://dtsbytebooks.com/register) and not an Adobe ID. If you have an Adobe ID, create the ByteBooks ID with the same email address, and select that you already have an Adobe account. If you do not, your books and your e-reader do not match the new account.
+
+A registration from before that date, or from Adobe Digital Editions 4.5, has only the old Adobe keys. According to [ByteBooks](https://dtsbytebooks.com/products/digital-edition/faq), these work until 30 June 2027, and not with library servers that use the new addresses. "Settings" tells you if your registration is an old one. Then create a ByteBooks ID, remove the registration, and sign in again.
+
+Shelve offers two ways to register on first start.
 
 **Use the Adobe Digital Editions registration.** If Adobe Digital Editions is already authorized on this Mac, Shelve can reuse that registration. It needs no password and does not use up one of the computer registrations of your Adobe ID. macOS asks for your login password once, because Shelve reads the device key that Adobe Digital Editions stores in the keychain.
 
-**Sign in with your Adobe ID.** Shelve registers this Mac as a new computer. This counts against the limit of registered computers on your Adobe ID.
+**Sign in with your ByteBooks ID.** Shelve registers this Mac as a new computer. This counts against the limit of registered computers on your account. Your account gets two sets of keys: Shelve uses the ByteBooks keys, and it uses the Adobe keys for an older library server that refuses the ByteBooks keys.
 
-"Remove registration…" in "Settings" deletes only Shelve's own copy, and the backups of e-reader authorizations in it. Shelve keeps the loan records, and shows them again after you register with the same Adobe ID. It never touches the registration of Adobe Digital Editions. If you signed in with your Adobe ID, the registration still counts on Adobe's side after you remove it locally.
+"Remove registration…" in "Settings" deletes only Shelve's own copy, and the backups of e-reader authorizations in it. Shelve keeps the loan records, and shows them again after you register with the same account. It never touches the registration of Adobe Digital Editions. If you signed in with your ByteBooks ID, the registration still counts on the side of ByteBooks after you remove it locally.
 
 ## Privacy and security
 
-Shelve has no analytics and no server of its own. It talks only to Adobe's activation server and to the content server named in the `.acsm` file. If you turn on the check for new versions, it also asks `api.github.com` for the newest release, at most one time each day. That request contains no data about you or your books.
+Shelve has no analytics and no server of its own. It talks only to the activation server of ByteBooks, which replaced the one of Adobe, and to the content server named in the `.acsm` file. If you turn on the check for new versions, it also asks `api.github.com` for the newest release, at most one time each day. That request contains no data about you or your books.
 
 What it stores, all under `~/Library/Application Support/Shelve`:
 
@@ -127,7 +132,8 @@ The code that handles credentials is in `Sources/Shelve/AppModel.swift`, in `sig
 
 - Only Kobo is tested. The other devices in the list come from documentation.
 - The app is not sandboxed and not notarized.
-- Authorizing an e-reader is experimental and uses one of the e-reader registrations of your Adobe ID.
+- Authorizing an e-reader is experimental and uses one of the e-reader registrations of your account. The e-reader gets only the Adobe keys, because [a Kobo refused books](https://github.com/Leseratte10/acsm-calibre-plugin/issues/202) when it also had ByteBooks keys.
+- Nobody tested yet if a Kobo opens a book from a library server that uses the new ByteBooks addresses.
 - Shelve adds a number to duplicate filenames, so sending a book twice can leave two copies.
 - The check that warns about a different Adobe ID on the e-reader reads `.adobe-digital-editions/activation.xml` on the device. It has had little testing.
 - Shelve depends on a reimplementation of Adobe's protocol. Adobe can change its servers at any time and break it.
@@ -191,6 +197,8 @@ Sources/Shelve/LoanSync.swift    Merges signed loan data into a matching reader
 tools/loan-export.patch          Extends the downloader in the build directory
 tools/loan_export.h              Extracts the signed loan data
 tools/network-timeout.patch      Stops a download when the server does not answer
+tools/bytebooks.patch            Adds the ByteBooks server and keys to libgourou
+Tests/bytebooks.cpp              Runs the tools against a stand-in for the servers
 Sources/Shelve/Tool.swift        Runs the bundled libgourou tools
 Sources/Shelve/Services.swift    The contact with the Mac: tools, disks, Trash. Tests replace it
 tools/authorize_reader.cpp       Authorizes an e-reader for your Adobe ID

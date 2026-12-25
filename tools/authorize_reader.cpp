@@ -15,6 +15,11 @@
   included) to the e-reader. An e-reader needs these to open the books.
   It uses one of the e-reader registrations of the Adobe ID.
 
+  The e-reader gets only the Adobe keys of the account, also if the account has
+  ByteBooks keys. A Kobo does not know the ByteBooks keys, and it refuses books
+  when its file has both sets:
+  https://github.com/Leseratte10/acsm-calibre-plugin/issues/202
+
   Usage: authorize_reader -D <adept dir> -r <reader .adobe-digital-editions dir> [-n]
     -n  Dry run: build and sign the request, send nothing, write nothing.
 
@@ -54,6 +59,9 @@
 static const char* ADEPT_NS = "http://ns.adobe.com/adept";
 // The typo "Digitial" is in Adobe Digital Editions too. The server expects it.
 static const char* PRODUCT_NAME = "ADOBE Digitial Editions";
+
+// The address that Adobe Digital Editions 4.5 writes to an e-reader.
+static const char* ADOBE_SERVER = "http://adeactivate.adobe.com/adept";
 
 static bool fileExists(const std::string& path, bool nonEmpty = false)
 {
@@ -171,6 +179,17 @@ int main(int argc, char** argv)
         gourou::User* user = processor.getUser();
         gourou::Device& device = *processor.getDevice();
 
+        bool byteBooksAccount = processor.usesByteBooks();
+        processor.useByteBooks(false);
+        if (processor.usesByteBooks())
+        {
+            std::cerr << "Error : E_SHELVE_READER_NO_ADOBE_KEYS" << std::endl;
+            return 1;
+        }
+        auto address = [&](const char* property) {
+            return byteBooksAccount ? ADOBE_SERVER : xmlEscape(user->getProperty(property));
+        };
+
         // --- The request: this Mac asks, as a proxy, to activate the e-reader.
         pugi::xml_document request;
         pugi::xml_node decl = request.append_child(pugi::node_declaration);
@@ -240,16 +259,16 @@ int main(int argc, char** argv)
         out << "<?xml version=\"1.0\"?>"
             << "<activationInfo xmlns=\"" << ADEPT_NS << "\">"
             << "<adept:activationServiceInfo xmlns:adept=\"" << ADEPT_NS << "\">"
-            << "<adept:authURL>" << xmlEscape(user->getProperty("//adept:authURL")) << "</adept:authURL>"
-            << "<adept:userInfoURL>" << xmlEscape(user->getProperty("//adept:userInfoURL")) << "</adept:userInfoURL>"
-            << "<adept:activationURL>" << xmlEscape(user->getProperty("//adept:activationURL")) << "</adept:activationURL>"
-            << "<adept:certificate>" << user->getProperty("//adept:activationServiceInfo/adept:certificate") << "</adept:certificate>"
+            << "<adept:authURL>" << address("//adept:authURL") << "</adept:authURL>"
+            << "<adept:userInfoURL>" << address("//adept:userInfoURL") << "</adept:userInfoURL>"
+            << "<adept:activationURL>" << address("//adept:activationURL") << "</adept:activationURL>"
+            << "<adept:certificate>" << user->getProperty("//adept:activationServiceInfo/adept:certificate", false) << "</adept:certificate>"
             << "</adept:activationServiceInfo>"
             << "<adept:credentials xmlns:adept=\"" << ADEPT_NS << "\">"
             << "<adept:user>" << user->getUUID() << "</adept:user>"
-            << "<adept:licenseCertificate>" << user->getProperty("//adept:licenseCertificate") << "</adept:licenseCertificate>"
+            << "<adept:licenseCertificate>" << user->getProperty("//adept:credentials/adept:licenseCertificate", false) << "</adept:licenseCertificate>"
             << "<adept:privateLicenseKey>" << user->getPrivateLicenseKey() << "</adept:privateLicenseKey>"
-            << "<adept:authenticationCertificate>" << user->getAuthenticationCertificate() << "</adept:authenticationCertificate>";
+            << "<adept:authenticationCertificate>" << user->getProperty("//adept:credentials/adept:authenticationCertificate", false) << "</adept:authenticationCertificate>";
         if (user->getLoginMethod() != "anonymous" && !user->getUsername().empty())
             out << "<adept:username method=\"" << xmlEscape(user->getLoginMethod()) << "\">"
                 << xmlEscape(user->getUsername()) << "</adept:username>";

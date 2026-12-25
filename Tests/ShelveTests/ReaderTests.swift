@@ -423,6 +423,14 @@ final class ProblemReportTests: ReaderTestCase {
         let report = makeModel().problemReport()
         XCTAssertTrue(report.contains("E-reader: not connected"))
         XCTAssertTrue(report.contains("Last error: none"))
+        XCTAssertTrue(report.contains("Registration of this Mac: none"))
+    }
+
+    func testReportTellsWhichKeysThisMacHas() async throws {
+        try write("Support/adept/activation.xml", "<activationInfo><user>\(user)</user></activationInfo>")
+        XCTAssertTrue(makeModel().problemReport().contains("Registration of this Mac: Adobe keys only"))
+        try write("Support/adept/activation.xml", "<activationInfo><pkcs12 ofByteBooks=\"true\">a</pkcs12></activationInfo>")
+        XCTAssertTrue(makeModel().problemReport().contains("Registration of this Mac: ByteBooks and Adobe keys"))
     }
 
     func testReportDoesNotShowAnotherAdobeID() async throws {

@@ -268,6 +268,7 @@ final class AppModel: ObservableObject {
     /// Facts for a bug report, without account data, serial number or book titles.
     func problemReport() -> String {
         var lines = ["Shelve \(services.version ?? "(development build)"), macOS \(ProcessInfo.processInfo.operatingSystemVersionString)"]
+        lines.append("Registration of this Mac: " + (!signedIn ? "none" : hasOldRegistration ? "Adobe keys only" : "ByteBooks and Adobe keys"))
         if let readerURL, let reader {
             lines.append("E-reader: \(reader.name)" + (ReaderFacts.kobo(readerURL).map { ", \($0)" } ?? ""))
             let format = (try? readerURL.resourceValues(forKeys: [.volumeLocalizedFormatDescriptionKey]))?.volumeLocalizedFormatDescription
@@ -462,6 +463,13 @@ final class AppModel: ObservableObject {
     /// False while a tool or a copy uses the registration.
     var canRemoveRegistration: Bool {
         !downloading && !copying && !authorizingReader && returningLoan == nil
+    }
+
+    /// True if this Mac has only the Adobe keys. ByteBooks took over the servers of
+    /// Adobe in 2026, and it stops the support for these keys after 30 June 2027.
+    var hasOldRegistration: Bool {
+        guard let text = try? String(contentsOf: adeptDir.appendingPathComponent("activation.xml"), encoding: .utf8) else { return false }
+        return !text.contains(#"ofByteBooks="true""#)
     }
 
     /// The Adobe user ID of this Mac.
